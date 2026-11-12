@@ -35,7 +35,7 @@
 3. **Google Sheets:**
    - Buat spreadsheet baru di Google Drive.
    - Siapkan dua tab: `Transaksi` dan `Users`[cite: 1].
-   - Header tab `Transaksi`: `ID`, `Tanggal`, `Jenis`, `Dompet`, `Uang`, `Kategori`, `Detail`, `ChatID`, `Username`, `Nama`.
+   - Header tab `Transaksi`: `ID`,`Token`, `Tanggal`, `Jenis`, `Dompet`, `Uang`, `Kategori`, `Detail`, `ChatID`, `Username`, `Nama`.
    - Header tab `Users`: `Username`, `ChatID`, `Nama`, `Role`, `TanggalDitambahkan`.
 
 ### 2. Pemasangan Kode di Google Apps Script
