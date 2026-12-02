@@ -110,7 +110,7 @@ function tglGajian_(user) {
   var rentang = rentang_("bulanlalu", new Date());
   var terbesar = null;
   getDashboardRows_().forEach(function (r) {
-    if (String(r.chatId) !== String(user && user.ChatID) || r.jenis !== "masuk" || r.pindah) return;
+    if (String(r.chatId) !== String(user && user.ChatID) || r.jenis !== "masuk" || r.netral) return;
     var tgl = new Date(Number(r.tahun), Number(r.bulan) - 1, Number(r.hari));
     if (tgl < rentang.awal || tgl > rentang.akhir) return;
     if (!terbesar || r.nominal > terbesar.nominal) terbesar = r;
@@ -188,12 +188,19 @@ function tandaiKomentar_(chatId, kategori, level) {
   PropertiesService.getScriptProperties().setProperty("komentar_" + chatId, JSON.stringify(tanda));
 }
 
-// "masih 12 hari menuju gajian" / "masih 5 hari lagi sampai akhir bulan"
-function teksSisaHari_(user, now) {
+// Hari menuju gajian berikutnya (dari /gajian, atau tebakan). Tanpa tanggal gajian: hari sampai akhir bulan.
+// Hasil: { hari, tgl } ; tgl = tanggal gajian atau null.
+function hariKeGajian_(user, now) {
   var d = now.getDate(), n = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   var gajian = tglGajian_(user);
-  if (gajian) return "masih " + (gajian > d ? gajian - d : n - d + gajian) + " hari menuju gajian";
-  return "masih " + (n - d) + " hari lagi sampai akhir bulan";
+  if (gajian) return { hari: gajian > d ? gajian - d : n - d + gajian, tgl: gajian };
+  return { hari: n - d, tgl: null };
+}
+
+// "masih 12 hari menuju gajian" / "masih 5 hari lagi sampai akhir bulan"
+function teksSisaHari_(user, now) {
+  var h = hariKeGajian_(user, now);
+  return h.tgl ? "masih " + h.hari + " hari menuju gajian" : "masih " + h.hari + " hari lagi sampai akhir bulan";
 }
 
 // Daftar komentar Meri untuk transaksi yang baru disimpan: [{ teks, keyboard? }], atau null jika tidak ada.
@@ -243,7 +250,7 @@ function komentarKategori_(ctx, rows, tx, token, level) {
 
   // 2. Transaksi tidak biasa: > 3x rata-rata kategori (butuh minimal 3 transaksi sebelumnya)
   var sebelumnya = rows.filter(function (r) {
-    return !r.pindah && r.jenis === "keluar" && r.token !== token && r.kategori.toLowerCase() === kat.toLowerCase();
+    return !r.netral && r.jenis === "keluar" && r.token !== token && r.kategori.toLowerCase() === kat.toLowerCase();
   });
   if (sebelumnya.length >= 3) {
     var rata = sebelumnya.reduce(function (a, r) { return a + r.nominal; }, 0) / sebelumnya.length;
@@ -400,12 +407,14 @@ function aturCerewet_(ctx, arg) {
 function kirimSambutan_(chatId, nama, role) {
   sendMessageWithKeyboard(chatId,
     "🎉 Halo " + namaDepan_(nama) + ", akunmu sudah aktif" + (role && role !== "user" ? " sebagai <b>" + role + "</b>" : "") + "!\n" +
-    "Aku Meri, asisten keuanganmu. Cara pakainya gampang:\n\n" +
+    "Aku Meri, asisten keuanganmu. Langkah pertama: catat saldo asli tiap dompet, mis. <code>/saldo bca 2,5jt</code> dan <code>/saldo cash 300rb</code>.\n\n" +
+    "Setelah itu, cara pakainya gampang:\n" +
     "✍️ <b>Catat:</b> ketik bebas, mis. <i>\"makan siang 25rb cash\"</i>\n" +
     "🧾 <b>Struk:</b> kirim foto struknya, aku yang baca\n" +
     "🔁 <b>Pindah dompet:</b> <i>\"tarik tunai 200rb bri\"</i>\n" +
     "🔍 <b>Tanya:</b> <i>\"bulan ini habis kopi berapa?\"</i>\n" +
     "💰 <b>Budget:</b> <code>/budget makan 1,5jt</code>\n" +
+    "🤔 <b>Mau beli sesuatu?</b> <i>\"aku beli sepatu 800rb nggak ya?\"</i>\n" +
     "📊 <b>Laporan:</b> /menu\n\n" +
     "Langsung coba aja, aku yang rapikan 😊",
     [[{ text: "❓ Panduan lengkap", callback_data: "btn_cara_input" }, { text: "🏠 Menu", callback_data: "menu_utama" }]]);

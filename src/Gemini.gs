@@ -113,7 +113,7 @@ var SKEMA_TX_ = {
 var SKEMA_PESAN_ = {
   type: "OBJECT",
   properties: {
-    tipe: { type: "STRING", enum: ["transaksi", "transfer", "ubah", "cari", "chat"] },
+    tipe: { type: "STRING", enum: ["transaksi", "transfer", "ubah", "cari", "konsultasi", "chat"] },
     transaksi: { type: "ARRAY", items: SKEMA_TX_ },
     transfer: {
       type: "OBJECT",
@@ -121,6 +121,10 @@ var SKEMA_PESAN_ = {
     },
     ubah: SKEMA_TX_,
     cari: { type: "OBJECT", properties: { kata: { type: "STRING" }, periode: { type: "STRING" } } },
+    konsultasi: {
+      type: "OBJECT",
+      properties: { barang: { type: "STRING" }, harga: { type: "NUMBER" }, kategori: { type: "STRING" }, rutin: { type: "BOOLEAN" } }
+    },
     pesan: { type: "STRING" }
   },
   required: ["tipe"]
@@ -131,6 +135,7 @@ var SKEMA_PESAN_ = {
 //   { tipe: "transfer", nominal, dari, ke, biaya }
 //   { tipe: "ubah", ubah: { field yang berubah saja } }
 //   { tipe: "cari", kata, periode }
+//   { tipe: "konsultasi", barang, harga (0 = belum disebut), kategori, rutin }
 //   { tipe: "chat", pesan }
 // konteksBalasan: ringkasan transaksi yang di-reply user (boleh kosong).
 function prosesPesanDenganGemini_(userText, user, konteksBalasan) {
@@ -158,6 +163,10 @@ function prosesPesanDenganGemini_(userText, user, konteksBalasan) {
       "('kemarin habis makan berapa?', 'bulan ini jajan kopi berapa kali?', 'gaji bulan lalu masuk berapa'). " +
       "kata = SATU kata kunci kategori/barang dalam bentuk dasar (mis. 'makan', 'kopi', 'gaji'); " +
       "periode salah satu: hariini, kemarin, mingguini, minggulalu, bulanini, bulanlalu, dd-MM-yyyy, atau MM-yyyy (default bulanini).\n" +
+      "- konsultasi: user minta pendapat apakah sebaiknya membeli/berlangganan/mengeluarkan uang untuk sesuatu " +
+      "('aku beli sepatu 800rb nggak ya?', 'boleh langganan netflix 54rb sebulan?', 'weekend mau staycation 1,5jt aman nggak?'). " +
+      "barang singkat; harga angka rupiah (0 jika tidak disebut); kategori seperti kategori transaksi; rutin true jika langganan/bulanan. " +
+      "Jika user sedang menjawab pertanyaan Meri soal harga, ambil barangnya dari percakapan terakhir.\n" +
       "- chat: selain itu (curhat, tanya tips, sapaan), atau info kurang jelas (mis. dompet asal/tujuan transfer tidak disebut). " +
       "Jawab di 'pesan', maksimal 4 kalimat, ramah seperti teman akrab.\n\n" +
       "Pesan User: \"" + userText + "\"";
@@ -208,6 +217,11 @@ function rapikanHasilAi_(r, namaUser) {
     if (r.ubah.kategori) u.kategori = r.ubah.kategori;
     if (r.ubah.detail) u.detail = r.ubah.detail;
     if (Object.keys(u).length) return { tipe: "ubah", ubah: u };
+  }
+
+  if (r.tipe === "konsultasi" && r.konsultasi && r.konsultasi.barang) {
+    return { tipe: "konsultasi", barang: String(r.konsultasi.barang), harga: parseNominal_(r.konsultasi.harga),
+             kategori: r.konsultasi.kategori || "Belanja", rutin: !!r.konsultasi.rutin };
   }
 
   if (r.tipe === "cari" && r.cari && r.cari.kata) {

@@ -43,21 +43,26 @@ function milik_(rows, caller, isGlobal) {
 }
 
 // Total masuk/keluar keseluruhan dan per dompet.
-// Pindah dompet ikut mengubah angka per dompet, tetapi tidak masuk total masuk/keluar.
+// Pindah dompet & penyesuaian saldo (netral) ikut mengubah angka per dompet, tetapi tidak masuk total masuk/keluar.
 function hitungPerDompet_(rows) {
   var hasil = { masuk: 0, keluar: 0, perDompet: {} };
   rows.forEach(function (r) {
     var d = normalizeDompet_(r.dompet);
     if (!hasil.perDompet[d]) hasil.perDompet[d] = { masuk: 0, keluar: 0 };
     if (r.jenis === "masuk") {
-      if (!r.pindah) hasil.masuk += r.nominal;
+      if (!r.netral) hasil.masuk += r.nominal;
       hasil.perDompet[d].masuk += r.nominal;
     } else {
-      if (!r.pindah) hasil.keluar += r.nominal;
+      if (!r.netral) hasil.keluar += r.nominal;
       hasil.perDompet[d].keluar += r.nominal;
     }
   });
   return hasil;
+}
+
+// Jumlah saldo semua dompet. Dihitung dari angka per dompet karena total masuk/keluar tidak memuat baris netral.
+function totalSaldo_(perDompet) {
+  return Object.keys(perDompet).reduce(function (a, d) { return a + perDompet[d].masuk - perDompet[d].keluar; }, 0);
 }
 
 // Satu baris transaksi di laporan detail. `tambahan` = teks setelah kategori (mis. nama user di laporan global).
@@ -67,7 +72,7 @@ function barisDetail_(r, tambahan) {
   var tglShort = r.tanggalRaw ? r.tanggalRaw.substring(0, 5) : "";
   var kodeTx = r.token || r.id; // baris lama mungkin belum punya token
 
-  return (r.pindah ? "🔁" : r.jenis === "masuk" ? "🟢" : "🔴") + " <b>" + esc_(judulItem) + "</b>: Rp " + rp_(r.nominal) + "\n" +
+  return (r.pindah ? "🔁" : r.netral ? "⚖️" : r.jenis === "masuk" ? "🟢" : "🔴") + " <b>" + esc_(judulItem) + "</b>: Rp " + rp_(r.nominal) + "\n" +
     "   └ 🏷️ <code>" + esc_(kodeTx) + "</code> • <i>" + tglShort + " • " +
     esc_(normalizeDompet_(r.dompet) + " • " + (r.kategori || "Umum") + (tambahan || "")) + "</i>";
 }
@@ -240,7 +245,7 @@ function formatOutputLaporan_(judulPeriode, caller, rows, isDetail, isGlobal) {
     footerSaldo += padRight_(d, 12) + ": Rp " + padLeft_(rp_(s.masuk - s.keluar), 13) + "\n";
   });
   footerSaldo += GARIS_ + "\n";
-  footerSaldo += padRight_("TOTAL SALDO", 12) + ": Rp " + padLeft_(rp_(saldo.masuk - saldo.keluar), 13) + "\n";
+  footerSaldo += padRight_("TOTAL SALDO", 12) + ": Rp " + padLeft_(rp_(totalSaldo_(saldo.perDompet)), 13) + "\n";
   footerSaldo += "</pre>";
 
   // Satu kalimat Meri di atas laporan pribadi (laporan global admin tidak perlu).
@@ -405,13 +410,13 @@ function tanggalBaris_(r) {
   return new Date(Number(p[2]), Number(p[1]) - 1, Number(p[0]));
 }
 
-// Transaksi (tanpa pindah dompet) dalam rentang r yang kategori/detailnya mengandung `kata` (kosong = semua).
+// Transaksi (tanpa pindah dompet & penyesuaian saldo) dalam rentang r yang kategori/detailnya mengandung `kata` (kosong = semua).
 // Hasil: { list, masuk, keluar, total } ; total = keluar jika ada, selain itu masuk.
 function hitungPeriode_(rows, kata, r) {
   var k = String(kata || "").toLowerCase();
   var hasil = { list: [], masuk: 0, keluar: 0 };
   rows.forEach(function (x) {
-    if (x.pindah) return;
+    if (x.netral) return;
     var t = tanggalBaris_(x);
     if (t < r.awal || t > r.akhir) return;
     if (k && (x.kategori + " " + x.detail).toLowerCase().indexOf(k) === -1) return;

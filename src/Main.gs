@@ -109,6 +109,10 @@ function prosesTombol_(ctx, data) {
   if (data === "menu_utama") return kirimMenu_(ctx);
   if (data === "menu_cari") return tampilkan_(ctx, TEKS_BANTUAN_CARI_, [TOMBOL_MENU_]);
   if (data === "menu_budget") return kirimBudget_(ctx, "");
+  // Konsultasi "beli nggak ya?"
+  if (data.indexOf("kbeli_") === 0) return tombolJadiBeli_(ctx, id);
+  if (data.indexOf("kbd_") === 0) return tombolBayarKonsultasi_(ctx, data.split("_")[1], Number(id));
+  if (data.indexOf("kingat_") === 0) return tombolIngatkan_(ctx, id);
   if (data.indexOf("bude_") === 0 || data.indexOf("budh_") === 0) return tombolBudget_(ctx, data.charAt(3), Number(id));
   if (data.indexOf("cari_") === 0) {
     var sidCari = data.split("_")[1];
@@ -218,6 +222,7 @@ function prosesPesan_(ctx, message) {
     "/cari": function () { perintahCari_(ctx, msgText); },
     "/budget": function () { perintahBudget_(ctx, msgText); },
     "/cerewet": function () { sendMessage(chatId, aturCerewet_(ctx, parts[1])); },
+    "/saldo": function () { perintahSaldo_(ctx, msgText); },
     "/panduan": function () { sendCaraInput(ctx); },
     "/daftar": function () { sendMessage(chatId, "Akunmu sudah aktif terdaftar sebagai <b>" + user.Role + "</b> kok. Siap dipakai!"); },
     "/ringkasan": function () { kirimLaporan_(ctx, [msgText, false]); },
@@ -271,6 +276,7 @@ function prosesPesan_(ctx, message) {
   if (ai.tipe === "transfer") return catatPindahDompet_(ctx, ai);
   if (ai.tipe === "ubah") return ubahTransaksi_(ctx, ai.ubah);
   if (ai.tipe === "cari") return cariTransaksi_(ctx, ai.kata, ai.periode);
+  if (ai.tipe === "konsultasi") return ai.harga > 0 ? kirimKonsultasi_(ctx, ai) : tanyaHarga_(ctx, ai);
   if (ai.tipe === "transaksi") {
     return ai.transaksi.forEach(function (tx) { catatDanKirim_(ctx, null, tx.tanggal, tx); });
   }
@@ -370,6 +376,48 @@ function catatPindahDompet_(ctx, p) {
   tampilkan_(ctx, pesan, [[{ text: "🗑️ Hapus", callback_data: "deltx_" + token }]]);
   var minus = cekSaldoMinus_(milik_(getDashboardRows_(), ctx.user, false), dari, Number(p.nominal) + Number(p.biaya || 0));
   if (minus) sendMessage(ctx.chatId, minus);
+}
+
+// ==========================================
+// SALDO & PENYESUAIAN SALDO
+// ==========================================
+
+// /saldo            -> saldo tercatat per dompet
+// /saldo bca 2,5jt  -> samakan saldo BCA tercatat dengan saldo nyata. Selisihnya dicatat sebagai penyesuaian
+//                      (netral: mengubah saldo, tapi bukan pemasukan/pengeluaran).
+function perintahSaldo_(ctx, msgText) {
+  var kata = msgText.trim().split(/\s+/).slice(1);
+  var perDompet = hitungPerDompet_(milik_(getDashboardRows_(), ctx.user, false)).perDompet;
+  if (!kata.length) return sendMessage(ctx.chatId, teksSaldo_(perDompet));
+
+  var akhir = kata[kata.length - 1];
+  var target = parseNominal_(akhir) > 0 || /^(rp)?0+$/i.test(akhir) ? parseNominal_(kata.pop()) : null;
+  if (target === null || !kata.length) {
+    return sendMessage(ctx.chatId, "Formatnya: <code>/saldo [dompet] [saldo asli sekarang]</code>\nContoh: <code>/saldo bca 2,5jt</code>");
+  }
+
+  var dompet = normalizeDompet_(kata.join(" "));
+  var sekarang = perDompet[dompet] ? perDompet[dompet].masuk - perDompet[dompet].keluar : 0;
+  var selisih = target - sekarang;
+  if (!selisih) return sendMessage(ctx.chatId, "Saldo " + esc_(dompet) + " di catatanku sudah Rp " + rp_(target) + ", sama persis 👍");
+
+  var res = simpanBaris_(hariIni_(), selisih > 0 ? "Masuk" : "Keluar", dompet, Math.abs(selisih), KATEGORI_PENYESUAIAN,
+    "Saldo jadi Rp " + rp_(target), ctx.chatId, ctx.username, ctx.user.Nama);
+  sendMessageWithKeyboard(ctx.chatId,
+    "⚖️ Oke, saldo <b>" + esc_(dompet) + "</b> sekarang Rp " + rp_(target) + " (penyesuaian " + (selisih > 0 ? "+" : "-") + "Rp " + rp_(Math.abs(selisih)) + ").\n" +
+    "Ini bukan pemasukan/pengeluaran, jadi nggak ikut dihitung di laporan 👍\n\n🔖 <code>" + res.token + "</code>",
+    [[{ text: "🗑️ Hapus", callback_data: "deltx_" + res.token }]]);
+}
+
+function teksSaldo_(perDompet) {
+  var dompet = Object.keys(perDompet).sort();
+  if (!dompet.length) return "Belum ada saldo yang tercatat. Mulai dengan saldo asli tiap dompet, misalnya:\n<code>/saldo bca 2,5jt</code>\n<code>/saldo cash 300rb</code>";
+  var teks = "💼 <b>Saldo tercatat</b>\n<pre>";
+  dompet.forEach(function (d) {
+    teks += esc_(padRight_(d, 12)) + ": Rp " + padLeft_(rp_(perDompet[d].masuk - perDompet[d].keluar), 13) + "\n";
+  });
+  return teks + GARIS_ + "\n" + padRight_("TOTAL", 12) + ": Rp " + padLeft_(rp_(totalSaldo_(perDompet)), 13) + "\n</pre>\n" +
+    "Kalau ada yang beda dengan saldo asli, samakan pakai:\n<code>/saldo bca 2,5jt</code>";
 }
 
 // ==========================================

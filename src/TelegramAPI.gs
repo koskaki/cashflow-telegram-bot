@@ -165,6 +165,7 @@ function pasangDaftarPerintah() {
     { command: "evaluasi", description: "Evaluasi Meri (kemarin / minggulalu / bulanlalu)" },
     { command: "cari", description: "Cari transaksi + pembanding (mis. /cari makan kemarin)" },
     { command: "ekspor", description: "Unduh semua transaksi (CSV)" },
+    { command: "saldo", description: "Lihat/samakan saldo dompet (mis. /saldo bca 2,5jt)" },
     { command: "budget", description: "Lihat/atur budget (mis. /budget makan 1,5jt)" },
     { command: "cerewet", description: "Atur komentar Meri: off / normal / bawel" },
     { command: "gajian", description: "Atur tanggal gajian (mis. /gajian 25)" },
@@ -197,7 +198,10 @@ function sendCaraInput(ctx) {
     "<code>/budget makan 1,5jt</code> → aku ingatkan saat hampir habis/jebol\n" +
     "<code>/budget</code> → lihat sisa budget\n" +
     "<code>/cerewet off | normal | bawel</code> → atur seberapa sering aku berkomentar\n\n" +
-    "8️⃣ <b>Lainnya:</b> <code>/gajian 25</code>, <code>/ekspor</code>, /menu";
+    "8️⃣ <b>Tanya Meri sebelum beli:</b>\n" +
+    "<i>\"aku beli sepatu 800rb nggak ya?\"</i> → aku hitung uang amanmu sampai gajian: gas, tunda, atau jangan\n\n" +
+    "🔟 <b>Saldo:</b> <code>/saldo</code> lihat saldo tiap dompet; <code>/saldo bca 2,5jt</code> samakan dengan saldo asli (bukan pemasukan/pengeluaran)\n\n" +
+    "9️⃣ <b>Lainnya:</b> <code>/gajian 25</code>, <code>/ekspor</code>, /menu";
   tampilkan_(ctx, msg, ctx.messageId ? [TOMBOL_MENU_] : null);
 }
 
@@ -321,7 +325,7 @@ function getDaftarDompetUser_(chatId) {
 function kategoriUser_(chatId) {
   var hitung = {};
   getDashboardRows_().forEach(function (r) {
-    if (String(r.chatId) !== String(chatId) || r.pindah || !r.kategori || r.kategori === "-") return;
+    if (String(r.chatId) !== String(chatId) || r.netral || !r.kategori || r.kategori === "-") return;
     hitung[r.kategori] = (hitung[r.kategori] || 0) + 1;
   });
   return Object.keys(hitung).sort(function (a, b) { return hitung[b] - hitung[a]; }).slice(0, 15);

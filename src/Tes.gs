@@ -201,15 +201,15 @@ function tesPindahDompet() {
   cek_("tidak diawali kata kunci", p("tadi transfer 100rb bca ke gopay") === null);
 
   var rows = [
-    { jenis: "keluar", nominal: 500000, dompet: "BCA", pindah: true },
-    { jenis: "masuk", nominal: 500000, dompet: "Gopay", pindah: true },
+    { jenis: "keluar", nominal: 500000, dompet: "BCA", pindah: true, netral: true },
+    { jenis: "masuk", nominal: 500000, dompet: "Gopay", pindah: true, netral: true },
     { jenis: "keluar", nominal: 2500, dompet: "BCA", pindah: false },
     { jenis: "keluar", nominal: 20000, dompet: "Gopay", pindah: false }
   ];
   var h = hitungPerDompet_(rows);
   cek_("total keluar tanpa pindah dompet", h.keluar === 22500 && h.masuk === 0);
   cek_("saldo per dompet ikut pindah", h.perDompet.BCA.keluar === 502500 && h.perDompet.Gopay.masuk === 500000);
-  cek_("ikon 🔁", barisDetail_({ jenis: "keluar", nominal: 1, dompet: "BCA", pindah: true, token: "X", tanggalRaw: "01/12/2026" }, "").indexOf("🔁") === 0);
+  cek_("ikon 🔁", barisDetail_({ jenis: "keluar", nominal: 1, dompet: "BCA", pindah: true, netral: true, token: "X", tanggalRaw: "01/12/2026" }, "").indexOf("🔁") === 0);
   selesai_();
 }
 
@@ -307,7 +307,7 @@ function tesBatch6() {
     { tanggalRaw: "01/12/2026", jenis: "keluar", nominal: 25000, kategori: "Makan", detail: "Nasi padang" },
     { tanggalRaw: "01/12/2026", jenis: "keluar", nominal: 22000, kategori: "Kopi", detail: "Kopi susu" },
     { tanggalRaw: "30/11/2026", jenis: "keluar", nominal: 40000, kategori: "Makan", detail: "Bakso" },
-    { tanggalRaw: "01/12/2026", jenis: "keluar", nominal: 100000, kategori: KATEGORI_PINDAH, detail: "BCA → Cash", pindah: true }
+    { tanggalRaw: "01/12/2026", jenis: "keluar", nominal: 100000, kategori: KATEGORI_PINDAH, detail: "BCA → Cash", pindah: true, netral: true }
   ];
   var rabu = new Date(2026, 11, 2, 10);
   var kemarin = rentang_("kemarin", rabu);
@@ -398,4 +398,52 @@ function tesBatch7Sheet() {
     CacheService.getScriptCache().remove("baru_TES");
   }
   selesai_();
+}
+
+// Batch 8: Tanya Meri "beli nggak ya?" — uang aman sampai gajian (vonis pasti, tanpa AI).
+function tesBatch8() {
+  cek_("harga > uang aman -> jangan", vonis_({ harga: 800000, uangAman: 500000 }) === "jangan");
+  cek_("uang aman minus -> jangan", vonis_({ harga: 1000, uangAman: -200000 }) === "jangan");
+  cek_("budget terkait lewat -> tunda", vonis_({ harga: 50000, uangAman: 3000000, budgetLewat: true }) === "tunda");
+  cek_("<= 20% uang aman -> gas", vonis_({ harga: 54000, uangAman: 1000000 }) === "gas");
+  cek_("> 20% uang aman -> tunda", vonis_({ harga: 500000, uangAman: 1000000 }) === "tunda");
+  cek_("nabung mingguan dibulatkan ke atas", nabungMingguan_(800000) === 200000 && nabungMingguan_(54000) === 14000);
+
+  var r = function (tgl, jenis, nominal, kategori, dompet) {
+    return { tanggalRaw: tgl, jenis: jenis, nominal: nominal, kategori: kategori, detail: "-", dompet: dompet || "BCA",
+             pindah: kategori === KATEGORI_PINDAH, netral: kategori === KATEGORI_PINDAH || kategori === KATEGORI_PENYESUAIAN };
+  };
+  // Kasus nyata: tgl 2, saldo Rp 1 juta, belanja Rp 310 ribu dalam 2 hari, gajian tgl 25.
+  // Rumus lama (laju bulan ini x sisa bulan, tanpa gaji) memberi "saldo akhir bulan minus 4 juta".
+  var rows = [r("05/11/2026", "masuk", 5310000, "Gaji"), r("20/11/2026", "keluar", 4000000, "Belanja"), r("01/12/2026", "keluar", 310000, "Makan")];
+  var f = faktaKeuangan_(rows, [], "Belanja", new Date(2026, 11, 2, 10), { hari: 23, tgl: 25 });
+  cek_("saldo sekarang", f.saldo === 1000000);
+  cek_("laju harian dari 1 bulan + bulan ini", f.lajuHarian === Math.round(4310000 / 32));
+  cek_("kebutuhan = laju x hari menuju gajian", f.kebutuhan === f.lajuHarian * 23 && f.uangAman === 1000000 - f.kebutuhan);
+  f.harga = 500000;
+  cek_("sepatu 500rb: kurang -> jangan, alasan menyebut gajian", vonis_(f) === "jangan" && alasanVonis_(f, "jangan", { barang: "Sepatu" }).indexOf("gajian tanggal 25") !== -1);
+
+  cek_("catatan < 7 hari: murni saldo sekarang",
+    faktaKeuangan_([r("01/12/2026", "masuk", 2000000, "Gaji"), r("01/12/2026", "keluar", 300000, "Makan")], [], "", new Date(2026, 11, 2), { hari: 29, tgl: null }).uangAman === 1700000);
+
+  // Penyesuaian saldo: ikut saldo, tidak ikut pemasukan/pengeluaran, menandai saldo sudah disamakan.
+  var dgnSaldo = rows.concat([r("02/12/2026", "masuk", 4000000, KATEGORI_PENYESUAIAN)]);
+  var fs = faktaKeuangan_(dgnSaldo, [], "", new Date(2026, 11, 2, 10), { hari: 23, tgl: 25 });
+  cek_("penyesuaian menambah saldo", fs.saldo === 5000000 && fs.disesuaikan === true && f.disesuaikan === false);
+  fs.harga = 500000;
+  cek_("saldo asli 5 juta: sepatu 500rb -> tunda", vonis_(fs) === "tunda");
+  fs.harga = 30000;
+  cek_("saldo asli 5 juta: barang kecil -> gas", vonis_(fs) === "gas");
+  cek_("penyesuaian tidak dihitung pemasukan", hitungPerDompet_(dgnSaldo).masuk === 5310000 && totalSaldo_(hitungPerDompet_(dgnSaldo).perDompet) === 5000000);
+  cek_("budget kategori terkait", faktaKeuangan_(rows, [{ kategori: "Belanja", limit: 1000000 }], "belanja", new Date(2026, 11, 2), { hari: 23, tgl: 25 }).budget.kategori === "Belanja");
+  selesai_();
+}
+
+// Diagnosa: tampilkan angka yang dipakai Meri untuk konsultasi "beli nggak ya?" milik superadmin (lihat Execution log).
+function cekFaktaSaya() {
+  var chatId = BOOTSTRAP_SUPERADMIN_IDS[0];
+  var user = resolveUser_(chatId, "", "");
+  var f = faktaKeuangan_(milik_(getDashboardRows_(), user, false), bacaBudget_(chatId), "", new Date(), hariKeGajian_(user, new Date()));
+  delete f.perDompet;
+  Logger.log(JSON.stringify(f, null, 2));
 }

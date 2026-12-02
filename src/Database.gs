@@ -75,6 +75,9 @@ function hapusBudget_(chatId, kategori) {
 // Baris berkategori ini mengubah saldo per dompet, tetapi tidak dihitung sebagai pemasukan/pengeluaran.
 var KATEGORI_PINDAH = "Pindah Dompet";
 
+// Kategori untuk menyamakan saldo tercatat dengan saldo nyata (/saldo bca 2,5jt). Juga netral: bukan pemasukan/pengeluaran.
+var KATEGORI_PENYESUAIAN = "Penyesuaian Saldo";
+
 // Nama dompet umum, dipakai untuk membedakan "transfer ke BCA" (pindah dompet) dari "transfer ke ibu" (pengeluaran).
 var DOMPET_UMUM = ["Cash", "BCA", "BRI", "BNI", "BSI", "CIMB", "Mandiri", "Permata", "BTN", "Jago", "Blu", "Seabank",
   "Jenius", "Livin", "Gopay", "Ovo", "Dana", "Shopeepay", "Linkaja", "Flip"];
@@ -147,6 +150,9 @@ function bacaBarisTransaksi_() {
       nominal: nominal,
       kategori: String(row[6] || "-"),     // Kolom G: Kategori
       pindah: String(row[6] || "").trim().toLowerCase() === KATEGORI_PINDAH.toLowerCase(),
+      // netral = mengubah saldo dompet, tapi tidak dihitung pemasukan/pengeluaran (pindah dompet & penyesuaian saldo)
+      netral: [KATEGORI_PINDAH, KATEGORI_PENYESUAIAN].map(function (k) { return k.toLowerCase(); })
+        .indexOf(String(row[6] || "").trim().toLowerCase()) !== -1,
       detail: String(row[7] || "-"),       // Kolom H: Detail
       chatId: String(row[8] || "").trim(), // Kolom I: ChatID
       username: String(row[9] || "").trim(), // Kolom J: Username

@@ -437,28 +437,44 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 8 — Tanya Meri "Beli Nggak Ya?" 🟢
+### Batch 8 — Tanya Meri "Beli Nggak Ya?" 🟢 (sudah dikerjakan)
 
 **Tujuan:** Meri memberi saran beli/tunda/jangan berdasarkan data keuangan user.
 
-**Isi:** Lampiran E-5. Vonis ditentukan kode; Gemini hanya menuliskan jawabannya.
+**Isi (sudah dikerjakan):** Lampiran E-5, di file baru `Konsultasi.gs`.
+- AI tipe `konsultasi` (`{ barang, harga, kategori, rutin }`). Harga tidak disebut → Meri menanyakan harga; jawaban berikutnya ("800rb") disambung lewat ingatan percakapan.
+- **Model "uang aman sampai gajian"** (diubah setelah uji coba; lihat catatan di bawah). `faktaKeuangan_()` (kode, bukan AI):
+  - **Saldo sekarang** = jumlah saldo semua dompet yang tercatat.
+  - **Kebutuhan sampai gajian** = rata-rata pengeluaran harian × sisa hari menuju gajian (`/gajian`, atau tebakan dari pemasukan terbesar bulan lalu). Tanpa tanggal gajian: sampai akhir bulan. Gaji pasti datang di tanggal itu, jadi pemasukan tidak perlu ditebak.
+  - Rata-rata harian dari gabungan 3 bulan penuh terakhir + bulan ini (belanja awal bulan tidak dikalikan sebulan). Catatan < 7 hari: kebutuhan dianggap 0 (murni saldo sekarang).
+  - **Uang aman** = saldo − kebutuhan. Ditambah budget kategori terkait dan 3 kategori terbesar bulan ini (untuk Gemini).
+- `vonis_()`: harga > uang aman → **jangan**; budget terkait lewat → **tunda**; harga ≤ 20% uang aman → **gas**; selain itu **tunda**. Langganan: harga per bulan.
+- **`/saldo`** (baru): `/saldo` menampilkan saldo tercatat per dompet; `/saldo bca 2,5jt` menyamakan saldo tercatat dengan saldo asli. Selisihnya dicatat dengan kategori **`Penyesuaian Saldo`** yang netral (seperti pindah dompet): mengubah saldo dompet, tapi tidak dihitung pemasukan/pengeluaran, ikon ⚖️ di laporan detail. Total saldo laporan sekarang dihitung dari jumlah per dompet (`totalSaldo_`).
+- Jika saldo belum pernah disamakan atau minus, jawaban Meri ditambah saran `/saldo`. Pesan sambutan user baru juga mengajak mencatat saldo asli lebih dulu.
+- **Catatan uji coba:** model awal (rata-rata surplus 3 bulan + perkiraan pemasukan + perkiraan saldo akhir bulan) dilaporkan aneh: tgl 2, saldo Rp 1 juta, belanja Rp 310 ribu dalam 2 hari → "saldo akhir bulan minus 4 juta" (310rb ÷ 2 × 29 hari). Diganti model di atas yang lebih mudah dipahami: "uangku cukup nggak sampai gajian?". Diagnosa angka: jalankan `cekFaktaSaya()` di editor.
+- Gemini menerima vonis + alasan + DATA dan hanya menuliskannya (2–4 kalimat, satu saran konkret). Gagal → alasan dari template (`alasanVonis_`): saldo, kebutuhan sampai gajian, uang aman, dan saran (tunggu gajian, atau menabung per minggu lewat `nabungMingguan_`).
+- Pesan: judul vonis (✅ Gas / 🤔 Tunda / ❌ No no yaa) + teks Meri + "Saran Meri berdasarkan catatanmu di bot ini saja."
+- Tombol `✅ Jadi beli, catat` → pilih dompet → tercatat sebagai pengeluaran (detail = nama barang; klik dua kali tidak dobel).
+- Tombol `⏰ Ingatkan minggu depan` → disimpan di Script Properties (`ingat_<chatId>`). `kirimPengingat()` dijalankan **pemicu harian** (pasang sekali dengan `pasangPemicuHarian()`, ±jam 9 pagi) dan mengirim ulang konsultasi dengan data terbaru.
+- Contoh ditambahkan di panduan dan pesan sambutan.
 
-**File:** `Meri.gs`, `Gemini.gs` (tipe `konsultasi`), `Main.gs`
+**Tidak dikerjakan:** tombol `🎯 Jadikan target tabungan` (fitur target tabungan belum ada; lihat bagian 6).
 
-**Tes otomatis `tesBatch8()`** (vonis harus pasti, tanpa AI)
-```js
-cek_("harga > saldo akhir bulan -> jangan", vonis_({harga:800000, saldoProyeksi:500000, surplusRata:1000000}) === "jangan");
-cek_("budget terkait lewat -> tunda",       vonis_({harga:100000, saldoProyeksi:3000000, surplusRata:1000000, budgetLewat:true}) === "tunda");
-cek_("kecil & aman -> gas",                 vonis_({harga:54000,  saldoProyeksi:3000000, surplusRata:1200000}) === "gas");
-cek_("langganan dihitung per bulan",        vonis_({harga:54000, rutin:true, saldoProyeksi:3000000, surplusRata:100000}) === "tunda");
-```
+**File:** `Konsultasi.gs` (baru), `Gemini.gs` (tipe `konsultasi`), `Main.gs` (`/saldo`), `Database.gs` (`KATEGORI_PENYESUAIAN`, penanda `netral`), `Report.gs` (`totalSaldo_`, ikon ⚖️), `Meri.gs` (`hariKeGajian_`, sambutan), `TelegramAPI.gs` (panduan, perintah), `Tes.gs`.
+
+**Tes otomatis**
+- `tesBatch8()`: 5 aturan vonis, tabungan mingguan, kasus nyata tgl 2 (saldo, laju harian, kebutuhan sampai gajian, vonis + alasan menyebut gajian), catatan < 7 hari, penyesuaian saldo (ikut saldo, tidak ikut pemasukan, tanda sudah disamakan), saldo asli 5 juta → tunda/gas, budget terkait.
+- Simulasi di Node (27 skenario): gas/tunda/jangan/tunda-karena-budget, isi prompt (vonis, saldo, hari ke gajian, uang aman), saran `/saldo`, Gemini gagal → template, tanya harga lalu dijawab, jadi beli → pilih dompet → tercatat (tidak dobel), pengingat +7 hari, `/saldo` (lihat, samakan, nilai sama, ke 0, tanpa nominal), penyesuaian tidak ikut total masuk tapi ikut saldo, pemicu harian tidak dobel.
+- Regresi: TOTAL SALDO di 22 laporan skenario lama tetap sama.
 
 **Tes manual**
-- [ ] "aku beli sepatu 800rb nggak ya?" dengan data boros → jawaban "no no yaa" + angka asli dari sheet.
-- [ ] "langganan netflix 54rb boleh?" dengan data surplus → "gas".
-- [ ] "beli hp nggak ya?" (tanpa harga) → Meri menanyakan harga.
+- [ ] "aku beli sepatu 800rb nggak ya?" dengan data boros → "No no yaa" / "Tunda" + angka asli dari sheet.
+- [ ] "langganan netflix 54rb boleh?" dengan saldo cukup → "Gas".
+- [ ] "beli hp nggak ya?" (tanpa harga) → Meri menanyakan harga; jawab "3jt" → konsultasi jalan.
 - [ ] Angka di jawaban dicocokkan dengan sheet → tidak ada angka karangan.
-- [ ] Tombol `[✅ Jadi beli, catat]` → transaksi tersimpan.
+- [ ] `/saldo` → saldo per dompet; `/saldo bca <saldo asli>` → saldo BCA tercatat sama dengan aplikasi bank, dan total masuk/keluar di `/ringkasan` tidak berubah.
+- [ ] Tombol `✅ Jadi beli, catat` → pilih dompet → transaksi tersimpan.
+- [ ] Jalankan `pasangPemicuHarian()` sekali (izinkan akses saat diminta). Tekan `⏰ Ingatkan minggu depan` → 7 hari kemudian Meri bertanya lagi.
 
 **Selesai jika:** tes lolos dan 5 kali percobaan tidak ada angka yang dikarang.
 
@@ -576,7 +592,8 @@ Target: ±2.500 baris menjadi ±1.200 baris dengan perilaku yang sama.
 | `Gemini.gs` | `gemini_()` + OCR struk, teks bebas, evaluasi |
 | `TelegramAPI.gs` | `postTelegram_`, `sendMessage`, `esc_`, cache tombol, menu, notifikasi pendaftaran, respon lokal, ekspor CSV |
 | `Database.gs` | Baca/tulis sheet, user, `simpanBaris_`, rekap evaluasi |
-| `Report.gs` | Laporan ringkasan/detail/khusus |
+| `Report.gs` | Laporan ringkasan/detail/khusus, rentang periode, cari transaksi |
+| `Konsultasi.gs` | Tanya Meri "beli nggak ya?", pengingat & pemicu harian (Batch 8) |
 | `Tes.gs` | Tes otomatis per batch |
 | `Meri.gs` | Template pesan Meri, sapaan, persona AI, ingatan percakapan, tanggal gajian (Batch 4); komentar setelah transaksi (Batch 7) |
 
@@ -831,23 +848,22 @@ User bertanya bebas, dan Meri menjawab **berdasarkan data keuangan user sendiri*
 1. Teks bebas masuk ke Gemini. AI mengenali tipe baru:
    `{"tipe":"konsultasi","barang":"sepatu","harga":800000,"kategori":"Belanja","rutin":false}`
    Jika harga tidak disebut, Meri bertanya dulu: "Harganya kira-kira berapa?"
-2. Kode (bukan AI) menghitung fakta dari sheet milik user:
-   - total saldo sekarang dan saldo per dompet,
-   - pemasukan & pengeluaran bulan ini (sampai hari ini) dan bulan lalu,
-   - rata-rata surplus 3 bulan terakhir,
-   - sisa hari sampai akhir bulan dan proyeksi pengeluaran (laju harian × sisa hari),
-   - status budget kategori terkait (jika ada, dari E-2),
-   - 3 kategori pengeluaran terbesar bulan ini dan kenaikannya dibanding bulan lalu.
+2. Kode (bukan AI) menghitung fakta dari sheet milik user ("uangku cukup nggak sampai gajian?"):
+   - saldo sekarang (jumlah saldo semua dompet; samakan dulu dengan `/saldo` jika beda),
+   - rata-rata pengeluaran harian (3 bulan terakhir + bulan ini; catatan < 7 hari → 0),
+   - sisa hari sampai gajian (atau akhir bulan) dan kebutuhan sampai saat itu,
+   - uang aman = saldo − kebutuhan,
+   - status budget kategori terkait (jika ada, dari E-2), 3 kategori pengeluaran terbesar bulan ini.
 3. Kode menentukan **vonis** dengan aturan sederhana, supaya keputusan tidak dikarang AI:
 
    | Kondisi | Vonis |
    |---------|-------|
-   | Harga > saldo setelah proyeksi akhir bulan | ❌ Jangan dulu |
-   | Budget kategori terkait sudah lewat, atau pengeluaran bulan ini naik > 20% dari bulan lalu | 🤔 Tunda |
-   | Harga ≤ 30% dari rata-rata surplus bulanan dan saldo aman | ✅ Gas |
+   | Harga > uang aman | ❌ Jangan dulu |
+   | Budget kategori terkait sudah lewat | 🤔 Tunda |
+   | Harga ≤ 20% uang aman | ✅ Gas |
    | Selain itu | 🤔 Tunda |
 
-   Untuk langganan (`rutin: true`), harga dihitung per bulan dan dibandingkan dengan surplus bulanan.
+   Untuk langganan (`rutin: true`), harga dihitung per bulan.
 4. Gemini menerima **ringkasan angka + vonis**, lalu menuliskannya dengan gaya Meri. Prompt mewajibkan Meri memakai vonis dari kode dan hanya menyebut angka yang diberikan.
 5. Data yang dikirim ke Gemini hanya ringkasan angka di atas, **bukan** daftar transaksi mentah.
 
@@ -859,7 +875,7 @@ User bertanya bebas, dan Meri menjawab **berdasarkan data keuangan user sendiri*
 > 💡 Coba sisihkan Rp 200.000 per minggu, bulan depan sepatunya bisa kebeli tanpa ngutang ke diri sendiri 😉
 
 > ✅ **Gas, aman kok!**
-> Tiga bulan terakhir kamu rata-rata surplus Rp 1,2 juta. Netflix 54rb/bulan cuma 4,5% dari itu.
+> Uang amanmu sampai gajian tanggal 25 masih Rp 1,9 juta. Netflix 54rb/bulan cuma 3% dari itu.
 
 **Tombol setelah jawaban**
 
@@ -873,7 +889,7 @@ User bertanya bebas, dan Meri menjawab **berdasarkan data keuangan user sendiri*
 
 **Catatan:** tambahkan satu baris kecil di bawah jawaban: "Saran Meri berdasarkan catatanmu di bot ini saja." Data yang tidak dicatat tidak ikut dihitung.
 
-Angka ambang di tabel vonis (30% dan 20%) adalah tebakan awal. Sesuaikan setelah batch 8 dicoba dengan data asli.
+Angka ambang 20% di tabel vonis adalah tebakan awal. Sesuaikan setelah dicoba dengan data asli.
 
 #### E-6. Voice Note: Ngomong ke Meri, Meri Balas Pakai Suara
 
