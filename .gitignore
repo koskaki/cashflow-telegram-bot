@@ -22,3 +22,5 @@ desktop.ini
 !.vscode/extensions.json
 !.vscode/settings.json
 .idea/
+# Dokumen rancangan internal (tidak ikut di-push)
+docs/
