@@ -7,7 +7,7 @@ Isi dokumen:
 1. Kondisi saat ini
 2. Cara testing (berlaku untuk semua batch)
 3. Peta batch
-4. Detail batch 1–11
+4. Detail batch 1–14
 5. Lampiran spesifikasi (bug, kode, UX, AI & kepribadian Meri, fitur)
 6. Kemungkinan fitur tambahan
 
@@ -114,9 +114,14 @@ Setiap batch punya **checklist manual**. Kerjakan di bot asli, lalu centang satu
 | 6 | Cari transaksi + pembanding | 🟡 Sedang | Fitur baru pertama; fungsinya dipakai batch 7–8 |
 | 7 | Budget + Meri cerewet + peringatan | 🟢 Normal | Memakai fungsi dari batch 6 |
 | 8 | Tanya Meri "beli nggak ya?" | 🟢 Normal | Memakai rekap dari batch 6–7 |
-| 9 | Input voice note | 🔵 Rendah | Memakai jalur AI dari batch 5 |
-| 10 | Balasan voice note | 🔵 Rendah | Butuh setup Google Cloud TTS |
-| 11 | AI cadangan (Groq, OpenRouter) | 🔵 Setelah semua batch | Bot tetap jalan saat Gemini error atau kena limit |
+| 9 | AI cadangan (Groq, OpenRouter) | 🟠 Tinggi | Bot tetap jalan saat Gemini error atau kena limit |
+| 10 | Akun: ganti username/nama & pindah akun | 🟠 Tinggi | Ganti akun Telegram = ChatID baru, semua data tertinggal di akun lama; perintah admin `@username` gagal setelah ganti username |
+| 11 | Pengingat harian + streak mencatat | 🟡 Sedang | Lupa mencatat membuat semua laporan, budget, dan konsultasi salah |
+| 12 | Transaksi rutin (tagihan & gaji) | 🟡 Sedang | Tagihan tetap tidak terlewat; kebutuhan sampai gajian di konsultasi jadi lebih akurat |
+| 13 | Rekap otomatis mingguan & bulanan | 🟢 Normal | Evaluasi sudah bisa diminta manual; ini kenyamanan |
+| 14 | Hutang & piutang | 🟢 Normal | Butuh model data baru; paling besar pekerjaannya |
+
+**Dibatalkan:** input & balasan voice note (sebelumnya Batch 9–10). Kode input voice note yang sempat dibuat disimpan sebagai patch di luar repo (`/tmp/meri-batch9-voice.patch`) dan tidak dipasang.
 
 ---
 
@@ -238,7 +243,7 @@ Selain itu, ±60 skenario (perintah, tombol, struk, AI, 3 role, user tak terdaft
 
 **Tujuan:** perpindahan uang antar dompet sendiri (transfer, tarik tunai, setor tunai, top up) mengubah saldo per dompet, tetapi **tidak** dihitung sebagai pemasukan atau pengeluaran.
 
-**Isi:** Lampiran E-8.
+**Isi:** Lampiran E-7.
 
 **File:** `Main.gs` (`parseNominal_`, `parsePindahDompet_`, `simpanPindahDompet_`, `catatPindahDompet_`, hapus per token), `Database.gs` (`KATEGORI_PINDAH`, `DOMPET_UMUM`, kolom `pindah`, parameter `token` di `simpanBaris_`), `Report.gs` (total & ikon 🔁), `Gemini.gs` (tipe `transfer`), `TelegramAPI.gs` (panduan).
 
@@ -324,7 +329,7 @@ Selain itu, ±60 skenario (perintah, tombol, struk, AI, 3 role, user tak terdaft
   - Tanggal tercetak di struk dipakai.
   - Bukan struk / nominal tidak terbaca → kalimat Meri yang ramah.
 
-**Tidak dikerjakan:** "pecah per item" (opsional di Lampiran E-7). Butuh alur tombol tersendiri; bisa ditambahkan nanti jika sering dibutuhkan.
+**Tidak dikerjakan:** "pecah per item" (opsional di Lampiran E-6). Butuh alur tombol tersendiri; bisa ditambahkan nanti jika sering dibutuhkan.
 
 **File:** `Gemini.gs`, `Main.gs`, `TelegramAPI.gs` (`kategoriUser_`), `Tes.gs`.
 
@@ -480,77 +485,205 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 9 — Input Voice Note 🔵
+### Batch 9 — AI Cadangan 🟠
 
-**Tujuan:** user bisa mencatat, mencari, dan bertanya lewat suara.
-
-**Isi:** Lampiran E-6 bagian A.
-
-**File:** `Main.gs` (deteksi `voice`), `TelegramAPI.gs` (`getTelegramFile_`), `Gemini.gs` (input audio)
-
-**Tes otomatis `tesBatch9()`**
-```js
-cek_("voice > 60 detik ditolak ramah", tanganiVoice_({duration: 75}).ditolak === true);
-cek_("mime audio benar", mimeVoice_({mime_type: "audio/ogg"}) === "audio/ogg");
-```
-
-**Tes manual** (rekam dengan suara asli, termasuk suasana agak bising)
-- [ ] "tadi beli bensin tiga puluh ribu pakai cash" → Keluar 30.000 Cash, dan Meri menyebut ulang yang dia dengar.
-- [ ] "makan siang dua lima pakai BRI terus kopi delapan belas ribu" → 2 transaksi.
-- [ ] "kemarin habis makan berapa ya" → hasil pencarian.
-- [ ] "aku beli sepatu delapan ratus ribu nggak ya" → konsultasi.
-- [ ] Voice note 70 detik → diminta dipecah.
-- [ ] Gumaman tidak jelas → Meri bertanya ulang.
-
-**Selesai jika:** minimal 5 dari 6 kasus benar.
-
----
-
-### Batch 10 — Balasan Voice Note 🔵
-
-**Tujuan:** Meri bisa membalas dengan suara.
-
-**Persiapan:** aktifkan Google Cloud Text-to-Speech API di Google Cloud project yang terhubung ke Apps Script. Cek kuota gratis dan tarifnya dulu.
-
-**Isi:** Lampiran E-6 bagian B.
-
-**File:** `TelegramAPI.gs` (`sendVoice`), `Meri.gs` (`suaraMeri_`), `Database.gs` (kolom `Suara`)
-
-**Tes otomatis `tesBatch10()`**
-```js
-cek_("voice dibalas voice",        modeBalas_({dariVoice:true,  Suara:""})    === "suara");
-cek_("teks dibalas teks",          modeBalas_({dariVoice:false, Suara:""})    === "teks");
-cek_("/suara on selalu suara",     modeBalas_({dariVoice:false, Suara:"on"})  === "suara");
-cek_("ringkas untuk suara",        kalimatInti_("A. B. C. D.").split(".").length <= 3);
-cek_("TTS gagal -> tetap teks",    balasDenganFallback_(ttsPalsuGagal_).terkirim === "teks");
-```
-
-**Tes manual**
-- [ ] Kirim voice note → balasan berupa **bubble voice note**, plus teks detail.
-- [ ] Kirim teks → balasan teks saja.
-- [ ] `/suara on` → teks pun dibalas dengan suara.
-- [ ] Laporan bulanan tidak dibacakan seluruhnya.
-- [ ] Matikan API TTS sementara → pesan teks tetap sampai.
-- [ ] Suara terdengar natural berbahasa Indonesia.
-
-**Selesai jika:** checklist tercentang.
-
----
-
-### Batch 11 — AI Cadangan 🔵 (setelah semua batch)
-
-**Tujuan:** jika Gemini error atau kena limit, bot otomatis memakai AI cadangan yang gratis.
+**Tujuan:** jika Gemini error atau kena limit, bot otomatis memakai AI cadangan yang gratis, tanpa user menyadarinya.
 
 **Isi**
-- `gemini_()` diganti `ai_()`: coba Gemini, lalu **Groq**, lalu **OpenRouter** (model `:free`).
-- Satu fungsi `openaiCompat_()` untuk Groq dan OpenRouter (formatnya sama). Gambar struk dikirim sebagai `data:image/jpeg;base64,...`.
-- API key dan nama model di Script Properties: `GROQ_API_KEY`, `GROQ_MODEL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`. Model gratis sering berganti, jadi cukup ubah properti tanpa mengubah kode.
-- Jika semua gagal, Meri menjawab dengan ramah.
+- `gemini_(parts, config)` tetap menjadi satu-satunya pintu ke AI, tetapi di dalamnya mencoba berurutan: **Gemini → Groq → OpenRouter** (model `:free`). Pemanggil (struk, teks bebas, evaluasi, konsultasi, mode bawel) tidak berubah.
+- Satu fungsi `openaiCompat_(url, key, model, parts, config)` untuk Groq dan OpenRouter (format API sama, gaya OpenAI):
+  - Teks → `messages`; gambar struk → `image_url` berisi `data:<mime>;base64,...`.
+  - `response_schema` Gemini → `response_format: { type: "json_object" }` + skema ditulis di prompt; hasilnya tetap divalidasi `rapikanHasilAi_`.
+  - **PDF tidak didukung** penyedia cadangan → jika Gemini gagal untuk PDF, Meri minta kirim foto/screenshot.
+- API key & model di Script Properties: `GROQ_API_KEY`, `GROQ_MODEL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`. Properti kosong = penyedia itu dilewati. Model gratis sering berganti, cukup ubah properti tanpa mengubah kode.
+- Cadangan dipakai hanya untuk error yang layak dicoba ulang (kena limit 429, error server 5xx, waktu habis). Error karena isi permintaan (400) tidak dilempar ke cadangan.
+- Log: penyedia yang akhirnya menjawab dicatat di Execution log; jika semua gagal, Meri menjawab dengan template ramah seperti sekarang.
 - Opsional nanti: Mistral (paket Experiment, perlu verifikasi HP) sebagai lapis ketiga.
 
-**Catatan privasi:** sebagian model gratis OpenRouter dan Mistral Experiment memakai prompt untuk melatih model, termasuk foto struk. Pilih model yang penyedianya tidak melatih dari data, atau pakai Groq saja.
+**Catatan privasi:** sebagian model gratis OpenRouter dan Mistral Experiment memakai prompt untuk melatih model, termasuk foto struk. Pilih model yang penyedianya tidak melatih dari data, atau isi Groq saja.
 
-**Tes:** provider tiruan yang sengaja gagal untuk memastikan urutan cadangan berjalan; tes manual dengan Gemini dimatikan sementara.
+**File:** `Gemini.gs` (`gemini_` berurutan, `openaiCompat_`), `Tes.gs`.
+
+**Tes otomatis**
+- Penyedia tiruan: Gemini 429 → Groq menjawab; Gemini & Groq gagal → OpenRouter; semua gagal → `{ error }` dan template Meri.
+- Gemini 400 → tidak mencoba cadangan.
+- Properti kosong → penyedia dilewati.
+- Struk gambar lewat cadangan memakai `image_url`; PDF lewat cadangan → pesan minta foto.
+- Hasil JSON cadangan melewati `rapikanHasilAi_` (nominal "15rb", tipe tidak dikenal → obrolan).
+
+**Tes manual**
+- [ ] Isi `GEMINI_API_KEY` dengan nilai salah sementara → catat transaksi, kirim struk, minta evaluasi → tetap dijawab (lewat Groq/OpenRouter). Kembalikan key setelahnya.
+- [ ] Execution log menunjukkan penyedia yang menjawab.
+
+**Selesai jika:** semua fitur AI tetap berjalan saat Gemini dimatikan.
+
+---
+
+### Batch 10 — Akun: Ganti Username/Nama & Pindah Akun 🟠
+
+**Tujuan:** user tetap aman saat mengganti username/nama Telegram atau pindah ke akun Telegram lain, tanpa kehilangan data.
+
+**Kondisi sekarang**
+- Bot mengenali user lewat **ChatID**, jadi ganti username/nama **tidak** mengunci user. Tapi username di sheet `Users` jadi basi, sehingga perintah admin yang memakai `@username` (`/ringkasankhusus`, `/detailkhusus`, `/hapususer`) tidak menemukan user itu.
+- Pindah ke akun Telegram lain = **ChatID baru**. Semua data tertinggal di ChatID lama: transaksi (kolom I), budget (sheet `Budget` kolom A), pengingat konsultasi (`ingat_<chatId>`), penanda komentar (`komentar_<chatId>`).
+
+**Isi**
+1. **Sinkron username otomatis.** Setiap pesan/tombol, jika `from.username` berbeda dengan kolom A di `Users`, kolom A diperbarui (tanpa `@`). Kolom J/K di transaksi lama dibiarkan sebagai riwayat; laporan khusus sudah mencocokkan lewat ChatID lebih dulu.
+2. **Nama panggilan.** Kolom C `Users` tidak ditimpa nama Telegram (bisa saja diatur admin). User mengubahnya sendiri dengan `/nama Budi`; Meri memakai nama ini.
+3. **Pindah akun mandiri** (akun lama masih bisa dipakai):
+   - Di akun lama: `/pindahakun` → Meri mengirim kode 6 karakter (berlaku 30 menit, `CacheService`) + peringatan bahwa akun lama akan kehilangan akses.
+   - Di akun baru: `/klaim KODE`. Perintah ini boleh dipakai walau akun baru belum terdaftar (diproses sebelum cek registrasi).
+   - Bot memindahkan: ChatID di `Users` (role, nama, gajian, cerewet tetap), kolom I semua transaksi, kolom A `Budget`, Script Properties `ingat_` & `komentar_`. Data pendaftaran yang tertunda (`daftar_<chatId baru>`) dihapus.
+   - Kedua akun mendapat konfirmasi; akun lama tidak lagi punya akses.
+4. **Pindah akun oleh admin** (akun lama hilang/terhapus): `/pindahakun <chatId lama> <chatId baru>`. Superadmin untuk semua role; admin hanya untuk role `user` (`bolehKelola_`). Chat ID baru terlihat di notifikasi pendaftaran saat akun baru mengetik `/daftar`.
+5. **Pengaman**
+   - Akun baru yang sudah terdaftar **dan** sudah punya transaksi → ditolak (menggabungkan dua akun di luar cakupan).
+   - Kode salah/kedaluwarsa → ditolak; kode sekali pakai.
+   - Semua penulisan di dalam `LockService` (sudah ada di `doPost`).
+
+**File:** `Main.gs` (`/nama`, `/pindahakun`, `/klaim`, sinkron username), `Database.gs` (`pindahkanDataAkun_`), `Tes.gs`.
+
+**Tes otomatis**
+- Username berubah → kolom A diperbarui; `/ringkasankhusus @username_baru` menemukan user.
+- `/nama` mengubah kolom C dan sapaan Meri.
+- Pindah akun: transaksi, budget, `ingat_`, `komentar_` pindah ke ChatID baru; akun lama ditolak setelahnya; jumlah transaksi sama sebelum & sesudah.
+- Kode salah, kedaluwarsa, dipakai dua kali → ditolak.
+- Akun baru sudah punya transaksi → ditolak.
+- Admin memindahkan akun admin lain → ditolak; superadmin → boleh.
+
+**Tes manual**
+- [ ] Ganti username Telegram → kirim pesan apa saja → `/ringkasankhusus @username_baru` (dari akun admin) berhasil.
+- [ ] `/nama Budi` → sapaan Meri memakai "Budi".
+- [ ] Akun lama `/pindahakun` → akun baru `/klaim KODE` → `/saldo`, `/budget`, `/ringkasan` di akun baru sama dengan sebelumnya; akun lama mendapat "akses ditolak".
+- [ ] Admin `/pindahakun <lama> <baru>` untuk akun yang hilang.
+
+**Selesai jika:** semua tes lolos dan tidak ada transaksi yang hilang (jumlah baris sebelum = sesudah).
+
+---
+
+### Batch 11 — Pengingat Harian + Streak Mencatat 🟡
+
+**Tujuan:** user tidak lupa mencatat, dan termotivasi menjaga kebiasaan.
+
+**Isi**
+- **Pemicu malam** `tugasMalam()` jam ±21.00 (dipasang oleh `pasangPemicuHarian()`, bersama pemicu pagi yang sudah ada).
+  - User aktif yang **belum mencatat apa pun hari ini** → pesan Meri (3+ variasi), mis. "Hari ini belum catat apa-apa nih, beneran nggak jajan? 👀". Jika punya streak ≥ 2: "Jangan sampai streak 13 harimu putus ya 🔥".
+  - User yang sudah mencatat tidak diganggu.
+- **Streak** = jumlah hari berturut-turut (sampai hari ini atau kemarin) yang punya minimal satu catatan (termasuk pindah dompet/penyesuaian).
+  - Setelah catatan **pertama** hari itu, jika streak mencapai 3, 7, 14, 30, 60, 100, ... → Meri memberi selamat ("Sudah 14 hari berturut-turut rajin mencatat 🔥").
+  - Streak ditampilkan di menu utama (mis. "🔥 Streak 14 hari").
+- **`/pengingat on|off`** (default on), disimpan di kolom H `Users` (header otomatis). Terpisah dari `/cerewet`.
+- Tanpa sheet baru; streak dihitung dari sheet `Transaksi`.
+
+**File:** `Meri.gs` (`hitungStreak_`, template, `tugasMalam`), `Konsultasi.gs` (`pasangPemicuHarian` memasang 2 pemicu), `Main.gs` (`/pengingat`, selamat streak setelah catat), `TelegramAPI.gs` (menu), `Tes.gs`.
+
+**Tes otomatis**
+- `hitungStreak_`: berturut-turut sampai hari ini, sampai kemarin (hari ini belum catat), putus, tanpa catatan.
+- Selamat streak hanya di milestone dan hanya untuk catatan pertama hari itu.
+- `tugasMalam`: user sudah catat → diam; belum catat → diingatkan; `/pengingat off` → diam; user nonaktif → dilewati.
+- `pasangPemicuHarian` tidak membuat pemicu ganda.
+
+**Tes manual**
+- [ ] Jalankan ulang `pasangPemicuHarian()`.
+- [ ] Hari tanpa catatan → jam ±21.00 Meri mengingatkan.
+- [ ] Catat 3 hari berturut-turut → muncul ucapan streak 3 hari.
+- [ ] `/pengingat off` → malam berikutnya tidak diingatkan.
+
+**Selesai jika:** tes lolos dan pengingat terasa membantu, bukan mengganggu, setelah 1 minggu.
+
+---
+
+### Batch 12 — Transaksi Rutin (Tagihan & Gaji) 🟡
+
+**Tujuan:** tagihan tetap (kos, listrik, langganan) dan pemasukan tetap (gaji) tidak terlewat, dan perhitungan konsultasi memasukkan tagihan yang belum dibayar.
+
+**Isi**
+- **Sheet baru `Rutin`** (dibuat otomatis): `ChatID | Nama | Jenis | Nominal | Dompet | Kategori | Tanggal (1–31) | Mode | TerakhirDicatat (MM-YYYY)`.
+- **Perintah**
+  - `/rutin` → daftar + tombol ✏️/🗑️ per item (pola sama dengan budget).
+  - `/rutin kos 1,5jt bca tgl 1` → tagihan bulanan (Keluar).
+  - `/rutin gaji 5jt jago tgl 25 masuk` → pemasukan bulanan.
+  - Mode default `tanya`; `... otomatis` di akhir → langsung dicatat tanpa konfirmasi.
+- **Pemicu pagi** (`tugasPagi()`, menggantikan `kirimPengingat` dan menjalankannya juga):
+  - H-1: "Besok bayar kos Rp 1.500.000 dari BCA ya 🏠".
+  - Hari H, mode `tanya`: pesan + tombol `[✅ Sudah dibayar, catat] [⏭️ Lewati bulan ini]`. Mode `otomatis`: langsung dicatat + kabar.
+  - `TerakhirDicatat` mencegah tercatat dua kali di bulan yang sama.
+  - Tanggal 29–31 di bulan pendek → hari terakhir bulan itu.
+- **Konsultasi (Batch 8):** kebutuhan sampai gajian ditambah tagihan rutin yang jatuh tempo sebelum gajian dan belum dicatat bulan ini (menutup keterbatasan "bayar kos tgl 1 belum ikut dihitung").
+- **Tanggal gajian:** jika `/gajian` belum diatur, pakai tanggal rutin `masuk` berkategori Gaji sebelum menebak dari data.
+
+**File:** `Rutin.gs` (baru), `Database.gs` (sheet `Rutin`), `Konsultasi.gs` (kebutuhan + pemicu pagi), `Meri.gs` (`tglGajian_`), `Main.gs` (perintah & tombol), `Tes.gs`.
+
+**Tes otomatis**
+- Parser `/rutin` (nominal, dompet, tgl, masuk, otomatis); tanggal 31 di Februari/April.
+- Jatuh tempo: H-1, hari H, sudah dicatat bulan ini → diam.
+- Tombol catat → transaksi tersimpan + `TerakhirDicatat` terisi; klik dua kali tidak dobel; lewati → tidak dicatat, tidak ditanya lagi bulan itu.
+- Konsultasi: tagihan sebelum gajian menambah kebutuhan; yang sesudah gajian / sudah dicatat tidak.
+
+**Tes manual**
+- [ ] `/rutin kos 1,5jt bca tgl <besok>` → besok pagi muncul pengingat H-1, lusa muncul tombol catat.
+- [ ] Mode otomatis → tercatat sendiri di hari H.
+- [ ] Tanya "beli sepatu 500rb nggak ya?" sebelum tanggal kos → kebutuhan sampai gajian ikut menghitung kos.
+
+**Selesai jika:** tes lolos dan tagihan satu bulan penuh tercatat tanpa dobel.
+
+---
+
+### Batch 13 — Rekap Otomatis Mingguan & Bulanan 🟢
+
+**Tujuan:** user mendapat ringkasan tanpa harus meminta.
+
+**Isi**
+- Dijalankan oleh `tugasPagi()`:
+  - **Senin pagi:** rekap minggu lalu: total masuk/keluar (tanpa yang netral), 3 kategori terbesar, dibanding minggu sebelumnya (`periodeSebelumnya_`), streak, dan 1–2 kalimat evaluasi Meri (memakai `generateAnalisisKeuanganGemini_`).
+  - **Tanggal 1:** rekap bulan lalu + status akhir setiap budget (✅ aman / ⚠️ lewat) + tombol `[📝 Detail bulan lalu] [💡 Evaluasi lengkap]`.
+  - Periode tanpa transaksi → tidak dikirim.
+- **`/rekap on|off`** (default on), kolom I `Users` (header otomatis).
+
+**File:** `Meri.gs` atau `Report.gs` (`kirimRekapOtomatis_`), `Konsultasi.gs` (`tugasPagi`), `Main.gs` (`/rekap`), `Tes.gs`.
+
+**Tes otomatis**
+- Senin → rekap minggu lalu; hari lain → tidak. Tanggal 1 → rekap bulan lalu (Januari → Desember tahun lalu).
+- Angka rekap sama dengan `/ringkasan` periode yang sama.
+- `/rekap off` dan periode kosong → tidak dikirim. Gemini gagal → rekap tetap terkirim tanpa evaluasi.
+
+**Tes manual**
+- [ ] Senin pagi menerima rekap minggu lalu; angkanya cocok dengan `/ringkasan` minggu lalu.
+- [ ] Tanggal 1 menerima rekap bulan lalu + status budget.
+
+**Selesai jika:** tes lolos dan rekap 1 minggu + 1 bulan cocok dengan laporan manual.
+
+---
+
+### Batch 14 — Hutang & Piutang 🟢
+
+**Tujuan:** mencatat uang yang dipinjam/dipinjamkan, mengingatkan sampai lunas, tanpa merusak laporan pemasukan/pengeluaran.
+
+**Isi**
+- **Sheet baru `Hutang`**: `ChatID | ID | Jenis (hutang/piutang) | Pihak | Nominal | Sisa | Tanggal | JatuhTempo | Status | Catatan`.
+- **Input bahasa bebas** (AI tipe baru `hutang`):
+  - "Andi pinjam 100rb cash" → **piutang** (uang keluar dari Cash).
+  - "pinjam ke Budi 200rb masuk bca, bayar tgl 30" → **hutang** + jatuh tempo.
+  - "Andi bayar 50rb" / "bayar hutang Budi 200rb" → mengurangi `Sisa`; nol → `lunas`.
+- **Efek ke saldo:** dicatat juga di `Transaksi` dengan kategori **netral** baru (`Piutang`, `Hutang`), sehingga saldo dompet benar tetapi tidak dihitung pemasukan/pengeluaran (pola sama dengan pindah dompet & penyesuaian saldo).
+- **`/hutang`** → daftar yang belum lunas: total piutang & total hutang, per pihak, + tombol `💸 Catat bayar` / `✅ Lunas`.
+- **Pengingat** (oleh `tugasPagi()`): H-1 dan hari H jatuh tempo; piutang tanpa jatuh tempo diingatkan setiap 2 minggu.
+- **Konsultasi:** hutang yang jatuh tempo sebelum gajian ditambahkan ke kebutuhan.
+
+**File:** `Hutang.gs` (baru), `Database.gs` (sheet `Hutang`, kategori netral), `Gemini.gs` (tipe `hutang`), `Konsultasi.gs`, `Main.gs`, `Tes.gs`.
+
+**Tes otomatis**
+- Piutang/hutang mengubah saldo dompet, tetapi total masuk/keluar & evaluasi tidak berubah.
+- Bayar sebagian → sisa berkurang; bayar lebih dari sisa → ditolak/ditanya; lunas → status berubah, tidak diingatkan lagi.
+- Pengingat H-1/hari H; piutang tanpa jatuh tempo setiap 2 minggu.
+- Konsultasi menghitung hutang jatuh tempo sebelum gajian.
+
+**Tes manual**
+- [ ] "Andi pinjam 100rb cash" → `/hutang` menampilkan piutang Andi; saldo Cash turun, `/ringkasan` total keluar tidak berubah.
+- [ ] "Andi bayar 100rb" → lunas, saldo Cash kembali.
+- [ ] Hutang dengan jatuh tempo besok → pagi ini diingatkan.
+
+**Selesai jika:** tes lolos dan saldo dompet tetap cocok dengan saldo asli setelah beberapa pinjam/bayar.
 
 ---
 
@@ -649,7 +782,7 @@ Rencana awal memecah lagi menjadi `Router.gs` dan `Telegram.gs`, tetapi tidak di
 - **Konteks user di prompt.** Kirim daftar dompet dan kategori milik user. AI memilih dari daftar tersebut, sehingga nama tidak berbeda-beda (`gopay`, `Gopay`, `GoPay`).
 - **Beberapa transaksi dalam satu pesan.** "kopi 20rb sama roti 15rb pake bri" menjadi 2 transaksi. Output AI berupa array.
 - **Tanggal relatif.** "kemarin", "tadi malam", "senin lalu" diubah ke tanggal pasti.
-- **Struk lebih pintar.** Lihat E-7.
+- **Struk lebih pintar.** Lihat E-6.
 - **Edit lewat balasan.** User membalas pesan transaksi dengan "ubah jadi 30rb" atau "itu pake bri". AI mengubah transaksi tersebut.
 - **Pertanyaan data.** "kemarin habis makan berapa?" dideteksi AI sebagai pencarian. Lihat E-1.
 - **Konsultasi belanja.** "aku beli ini nggak ya?" dijawab dari data keuangan user. Lihat E-5.
@@ -690,9 +823,9 @@ Prinsip utama: setiap pesan Meri harus terasa ditulis oleh teman yang paham keua
 
 Meri menyapa duluan lewat trigger waktu. Semua inisiatif bisa dimatikan dengan `/cerewet off`.
 
-- Pengingat malam jika belum ada catatan hari itu.
-- "Selamat gajian! 🎉 Mau langsung sisihkan buat tabungan?" saat ada pemasukan besar.
-- Rekap singkat setiap Senin pagi.
+- Pengingat malam jika belum ada catatan hari itu (Batch 11, diatur dengan `/pengingat`).
+- "Selamat gajian! 🎉 Mau langsung sisihkan buat tabungan?" saat ada pemasukan besar (bagian 6).
+- Rekap singkat setiap Senin pagi dan tanggal 1 (Batch 13, diatur dengan `/rekap`).
 
 **Satu system prompt untuk semua panggilan Gemini**
 
@@ -891,47 +1024,7 @@ User bertanya bebas, dan Meri menjawab **berdasarkan data keuangan user sendiri*
 
 Angka ambang 20% di tabel vonis adalah tebakan awal. Sesuaikan setelah dicoba dengan data asli.
 
-#### E-6. Voice Note: Ngomong ke Meri, Meri Balas Pakai Suara
-
-**A. Input lewat voice note (batch 9)**
-
-User mengirim voice note, misalnya *"Mer, tadi beli bensin tiga puluh ribu pakai cash, terus makan siang dua lima pakai BRI"*.
-
-1. `doPost` mendeteksi `update.message.voice` (atau `audio`).
-2. Unduh file lewat `getFile`, sama seperti foto struk (`getTelegramImageBlob_` diganti nama menjadi `getTelegramFile_`).
-3. Kirim audio ke Gemini sebagai `inline_data` dengan `mime_type: "audio/ogg"`. Voice note Telegram berformat OGG/Opus, dan Gemini bisa membacanya langsung tanpa konversi.
-4. Gemini memakai **prompt dan schema yang sama** dengan teks bebas. Hasilnya bisa berupa transaksi (bisa lebih dari satu), pencarian (E-1), konsultasi (E-5), atau obrolan biasa. Tidak perlu jalur logika baru.
-5. Meri membalas dengan menyebut ulang apa yang dia dengar, supaya salah dengar mudah ketahuan:
-   "Oke, aku dengarnya: bensin 30rb (Cash) dan makan siang 25rb (BRI). Udah aku catat ya 👍"
-   Tombol `[✏️ Edit] [🗑️ Hapus]` tetap muncul.
-
-Batasan:
-- Durasi voice note maksimal 60 detik (`voice.duration`). Lebih dari itu, Meri minta dipecah. Tujuannya supaya respons tidak lambat dan tidak melewati batas waktu Apps Script.
-- Jika suara tidak jelas, Meri bertanya: "Maaf, tadi kurang jelas. Nominalnya berapa ya?"
-
-**B. Meri membalas dengan voice note (batch 10)**
-
-Aturan agar tidak mengganggu:
-- Default: Meri membalas dengan suara **hanya jika user mengirim voice note** (ikut gaya user).
-- `/suara on` artinya selalu membalas dengan suara juga. `/suara off` artinya selalu teks. Pengaturan disimpan di sheet `Users`, kolom baru `Suara`.
-- Isi suara cukup inti percakapan, maksimal ±2 kalimat. Tabel, token, dan angka detail tetap dikirim sebagai **teks** di pesan yang sama atau sesudahnya. Laporan panjang tidak dibacakan.
-
-Pilihan teknologi suara (text-to-speech):
-
-| Pilihan | Hasil di Telegram | Catatan |
-|---------|-------------------|---------|
-| **Google Cloud Text-to-Speech** (disarankan) | Bubble voice note asli (`sendVoice`) | Bisa langsung menghasilkan `OGG_OPUS`, format yang dibutuhkan `sendVoice`. Tersedia suara bahasa Indonesia. Perlu mengaktifkan API di Google Cloud project; cek kuota gratis dan tarif sebelum dipakai. |
-| Gemini TTS | File audio biasa (`sendAudio`), bukan bubble voice note | Output berupa PCM mentah. Bisa dibungkus header WAV di kode, tapi Apps Script tidak bisa mengubahnya ke OGG/Opus. |
-
-Alur (Cloud TTS):
-1. Meri menyusun jawaban teks seperti biasa (template atau Gemini + `PERSONA_MERI`).
-2. Ambil kalimat inti, lalu kirim ke Cloud TTS (`audioEncoding: "OGG_OPUS"`, `languageCode: "id-ID"`).
-3. Ubah hasil base64 menjadi blob, lalu kirim dengan `sendVoice`.
-4. Jika TTS gagal, kirim teks saja. Pesan tidak boleh hilang hanya karena suara gagal.
-
-Selama Meri menyiapkan suara, tampilkan `sendChatAction: record_voice` (*"Meri sedang merekam..."*), supaya terasa seperti teman yang sedang membalas voice note.
-
-#### E-7. Struk Gambar: Lebih Lengkap dan Lebih Pintar
+#### E-6. Struk Gambar: Lebih Lengkap dan Lebih Pintar
 
 Bot **sudah bisa** membaca foto struk (OCR Gemini). Yang perlu ditingkatkan:
 
@@ -957,7 +1050,7 @@ Kelihatannya bayar pakai QRIS BCA ya?
 
 ---
 
-#### E-8. Pindah Dompet (Transfer, Tarik/Setor Tunai, Top Up)
+#### E-7. Pindah Dompet (Transfer, Tarik/Setor Tunai, Top Up)
 
 **Cara menulis** (tanpa AI, harus diawali kata kunci):
 
@@ -991,14 +1084,11 @@ Kalimat lain ("barusan mindahin cepek dari jago ke dana") dikenali Gemini sebaga
 
 ## 6. Kemungkinan Fitur Tambahan
 
-Belum masuk batch. Bisa dijadikan batch 12 dan seterusnya, dengan format yang sama.
+Belum masuk batch. Bisa dijadikan batch 15 dan seterusnya, dengan format yang sama.
 
-- **Pengingat harian.** Trigger jam 21.00: "Hari ini belum catat apa-apa nih, beneran nggak jajan? 👀"
-- **Rekap otomatis.** Trigger tiap Senin pagi dan tanggal 1: evaluasi minggu lalu atau bulan lalu dikirim tanpa diminta.
-- **Transaksi rutin.** Tagihan bulanan (kos, listrik, langganan) dicatat otomatis dan diingatkan H-1.
+- **Selamat gajian.** Saat pemasukan besar (gaji) tercatat: "Selamat gajian! 🎉 Mau langsung sisihkan buat tabungan?"
 - **Target tabungan.** "Nabung HP 3 juta sampai Maret" dengan progress dan saran nominal per minggu.
-- **Hutang/piutang.** "Andi pinjam 100rb" lalu diingatkan sampai lunas.
 - **Split bill.** Foto struk makan bareng, lalu dibagi per orang.
 - **Grafik.** Gambar pie chart pengeluaran per kategori dikirim ke chat (perhatikan privasi jika memakai layanan grafik eksternal).
-- **Streak mencatat.** "Sudah 14 hari berturut-turut rajin mencatat 🔥" untuk menjaga kebiasaan.
 - **Ekspor per periode.** `/ekspor bulanini` atau dalam format PDF.
+- **Migrasi Db ke supabase** apabila terjadi lonjakan tinggi (harus konfigurasi kode lagi tapi)
