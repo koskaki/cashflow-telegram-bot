@@ -12,7 +12,8 @@ var JUDUL_VONIS_ = {
 // Fakta keuangan user (semua angka dihitung kode, bukan AI). Pertanyaannya: "uangku cukup nggak sampai gajian?"
 // rows: transaksi milik user; budgets: hasil bacaBudget_; kategori: kategori barang;
 // gajian: hasil hariKeGajian_ ({ hari, tgl }) -> sisa hari sampai gajian, atau sampai akhir bulan jika tgl null.
-function faktaKeuangan_(rows, budgets, kategori, now, gajian) {
+// rutin: hasil bacaRutin_ (boleh kosong) -> tagihan sebelum gajian ditambahkan ke kebutuhan.
+function faktaKeuangan_(rows, budgets, kategori, now, gajian, rutin) {
   var y = now.getFullYear(), m = now.getMonth(), hari = now.getDate();
   var perDompet = hitungPerDompet_(rows).perDompet;
   var saldo = totalSaldo_(perDompet);
@@ -25,10 +26,16 @@ function faktaKeuangan_(rows, budgets, kategori, now, gajian) {
     var akhir = new Date(y, m - i + 1, 0);
     return { h: hitungPeriode_(rows, "", { awal: new Date(y, m - i, 1), akhir: akhir }), hari: akhir.getDate() };
   }).filter(function (b) { return b.h.list.length; });
+  // Pengeluaran berkategori tagihan rutin tidak ikut rata-rata harian: tagihannya dihitung terpisah (tidak dobel).
+  var katRutin = (rutin || []).filter(function (r) { return r.jenis === "Keluar"; }).map(function (r) { return r.kategori.toLowerCase(); });
+  var keluarBiasa = function (list) {
+    return list.reduce(function (a, r) { return r.jenis === "keluar" && katRutin.indexOf(String(r.kategori).toLowerCase()) === -1 ? a + r.nominal : a; }, 0);
+  };
   var hariData = bulanLalu.reduce(function (a, b) { return a + b.hari; }, hari);
-  var keluarData = bulanLalu.reduce(function (a, b) { return a + b.h.keluar; }, ini.keluar);
+  var keluarData = bulanLalu.reduce(function (a, b) { return a + keluarBiasa(b.h.list); }, keluarBiasa(ini.list));
   var lajuHarian = hariData >= 7 ? Math.round(keluarData / hariData) : 0;
-  var kebutuhan = lajuHarian * gajian.hari;
+  var tagihanRutin = tagihanSampai_(rutin, now, gajian.hari);
+  var kebutuhan = lajuHarian * gajian.hari + tagihanRutin.reduce(function (a, t) { return a + t.nominal; }, 0);
 
   // Kategori pengeluaran terbesar bulan ini.
   var perKat = {};
@@ -52,6 +59,7 @@ function faktaKeuangan_(rows, budgets, kategori, now, gajian) {
     hariData: hariData,
     hariKeGajian: gajian.hari,
     tglGajian: gajian.tgl,
+    tagihanRutin: tagihanRutin,
     kebutuhan: kebutuhan,
     uangAman: saldo - kebutuhan,
     top: top,
@@ -74,7 +82,8 @@ function vonis_(f) {
 // Alasan singkat dari angka (dipakai jika Gemini gagal, dan sebagai petunjuk untuk Gemini).
 function alasanVonis_(f, v, k) {
   var barang = esc_(k.barang);
-  var sampai = f.tglGajian ? "sampai gajian tanggal " + f.tglGajian + " (" + f.hariKeGajian + " hari lagi)" : "sampai akhir bulan (" + f.hariKeGajian + " hari lagi)";
+  var tagihan = f.tagihanRutin && f.tagihanRutin.length ? ", termasuk " + f.tagihanRutin.map(function (t) { return esc_(t.nama); }).join(", ") : "";
+  var sampai = (f.tglGajian ? "sampai gajian tanggal " + f.tglGajian : "sampai akhir bulan") + " (" + f.hariKeGajian + " hari lagi" + tagihan + ")";
   var dasar = "Saldo kamu sekarang Rp " + rp_(f.saldo) +
     (f.kebutuhan ? ", kebutuhan " + sampai + " kira-kira Rp " + rp_(f.kebutuhan) + ", jadi uang amannya Rp " + rp_(f.uangAman) : "");
   var saran = f.tglGajian ? "Tunggu gajian dulu ya." : "Coba sisihkan Rp " + rp_(nabungMingguan_(f.harga)) + " per minggu dulu ya.";
@@ -100,7 +109,8 @@ function teksDataKonsultasi_(f, k) {
     f.lajuHarian
       ? "- Rata-rata pengeluaran harian: Rp " + rp_(f.lajuHarian) + " (dari " + f.hariData + " hari catatan)"
       : "- Catatan baru " + f.hariData + " hari, kebutuhan harian belum bisa diperkirakan (dianggap 0)",
-    "- Sisa hari sampai " + sampai + ": " + f.hariKeGajian + " hari; perkiraan kebutuhan sampai saat itu: Rp " + rp_(f.kebutuhan),
+    "- Sisa hari sampai " + sampai + ": " + f.hariKeGajian + " hari; perkiraan kebutuhan sampai saat itu: Rp " + rp_(f.kebutuhan) +
+      (f.tagihanRutin.length ? " (termasuk tagihan rutin: " + f.tagihanRutin.map(function (t) { return t.nama + " Rp " + rp_(t.nominal) + " tgl " + t.tgl; }).join(", ") + ")" : ""),
     "- Uang aman (saldo - kebutuhan): Rp " + rp_(f.uangAman) + "; jika membeli, sisa uang aman: Rp " + rp_(f.uangAman - f.harga),
     "- Jika menabung dulu: Rp " + rp_(nabungMingguan_(f.harga)) + " per minggu selama 4 minggu"
   ];
@@ -126,7 +136,7 @@ function tulisKonsultasi_(user, k, f, v) {
 function kirimKonsultasi_(ctx, k) {
   ketik_(ctx.chatId);
   var now = new Date();
-  var f = faktaKeuangan_(milik_(getDashboardRows_(), ctx.user, false), bacaBudget_(ctx.chatId), k.kategori, now, hariKeGajian_(ctx.user, now));
+  var f = faktaKeuangan_(milik_(getDashboardRows_(), ctx.user, false), bacaBudget_(ctx.chatId), k.kategori, now, hariKeGajian_(ctx.user, now), bacaRutin_(ctx.chatId));
   f.harga = Number(k.harga);
   var v = vonis_(f);
   // Saldo tercatat belum pernah disamakan / minus: angkanya mungkin beda dengan saldo asli.
@@ -188,40 +198,52 @@ function tombolIngatkan_(ctx, sid) {
 // PEMICU HARIAN
 // ==========================================
 
-// Dijalankan pemicu harian (pasang sekali lewat pasangPemicuHarian). Mengirim ulang konsultasi yang sudah jatuh tempo.
-function kirimPengingat() {
+// Dijalankan pemicu pagi (pasang sekali lewat pasangPemicuHarian): pengingat konsultasi + transaksi rutin.
+function tugasPagi() {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var props = PropertiesService.getScriptProperties();
-    var hariIni = new Date();
-    hariIni.setHours(23, 59, 59, 999);
-    props.getKeys().filter(function (key) { return key.indexOf("ingat_") === 0; }).forEach(function (key) {
-      var chatId = key.substring(6);
-      var daftar = JSON.parse(props.getProperty(key) || "[]");
-      var jatuhTempo = daftar.filter(function (x) { var p = x.tgl.split("/"); return new Date(p[2], p[1] - 1, p[0]) <= hariIni; });
-      var sisa = daftar.filter(function (x) { return jatuhTempo.indexOf(x) === -1; });
-      if (sisa.length) props.setProperty(key, JSON.stringify(sisa));
-      else props.deleteProperty(key);
-
-      var user = resolveUser_(chatId, "", "");
-      if (!user) return;
-      var ctx = { chatId: chatId, username: "", nama: user.Nama, user: user };
-      jatuhTempo.forEach(function (k) {
-        sendMessage(chatId, "⏰ Minggu lalu kamu nanya soal <b>" + esc_(k.barang) + "</b>. Aku cek lagi dengan data terbaru ya:");
-        kirimKonsultasi_(ctx, k);
-      });
-    });
+    kirimPengingatKonsultasi_();
+    prosesRutinHarian_(new Date());
   } finally {
     lock.releaseLock();
   }
 }
 
+// Untuk pemicu lama yang belum dipasang ulang (sebelum Batch 12). Jalankan ulang pasangPemicuHarian() agar memakai tugasPagi.
+function kirimPengingat() {
+  tugasPagi();
+}
+
+// Kirim ulang konsultasi yang sudah jatuh tempo (tombol "⏰ Ingatkan minggu depan").
+function kirimPengingatKonsultasi_() {
+  var props = PropertiesService.getScriptProperties();
+  var hariIni = new Date();
+  hariIni.setHours(23, 59, 59, 999);
+  props.getKeys().filter(function (key) { return key.indexOf("ingat_") === 0; }).forEach(function (key) {
+    var chatId = key.substring(6);
+    var daftar = JSON.parse(props.getProperty(key) || "[]");
+    var jatuhTempo = daftar.filter(function (x) { var p = x.tgl.split("/"); return new Date(p[2], p[1] - 1, p[0]) <= hariIni; });
+    var sisa = daftar.filter(function (x) { return jatuhTempo.indexOf(x) === -1; });
+    if (sisa.length) props.setProperty(key, JSON.stringify(sisa));
+    else props.deleteProperty(key);
+
+    var user = resolveUser_(chatId, "", "");
+    if (!user) return;
+    var ctx = { chatId: chatId, username: "", nama: user.Nama, user: user };
+    jatuhTempo.forEach(function (k) {
+      sendMessage(chatId, "⏰ Minggu lalu kamu nanya soal <b>" + esc_(k.barang) + "</b>. Aku cek lagi dengan data terbaru ya:");
+      kirimKonsultasi_(ctx, k);
+    });
+  });
+}
+
 // Jalankan sekali dari editor Apps Script (aman dijalankan ulang, tidak membuat pemicu ganda):
-// kirimPengingat() setiap hari ±jam 9 pagi, tugasMalam() setiap hari ±jam 21.
-var PEMICU_HARIAN_ = [["kirimPengingat", 9], ["tugasMalam", 21]];
+// tugasPagi() setiap hari ±jam 9 pagi, tugasMalam() setiap hari ±jam 21.
+var PEMICU_HARIAN_ = [["tugasPagi", 9], ["tugasMalam", 21]];
 function pasangPemicuHarian() {
-  var nama = PEMICU_HARIAN_.map(function (p) { return p[0]; });
+  // "kirimPengingat" ikut dihapus: pemicu lama sebelum Batch 12.
+  var nama = PEMICU_HARIAN_.map(function (p) { return p[0]; }).concat(["kirimPengingat"]);
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (nama.indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t);
   });

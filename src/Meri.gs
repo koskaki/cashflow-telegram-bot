@@ -190,6 +190,9 @@ function ambilRiwayat_(chatId) {
 // Dari /gajian; jika belum diatur, tebak dari tanggal pemasukan terbesar bulan lalu. "" jika tidak diketahui.
 function tglGajian_(user) {
   if (user && Number(user.TglGajian) >= 1) return Number(user.TglGajian);
+  // Lalu dari transaksi rutin pemasukan bernama/berkategori gaji (/rutin gaji 5jt jago tgl 25 masuk).
+  var gaji = bacaRutin_(user && user.ChatID).filter(function (r) { return r.jenis === "Masuk" && /gaji/i.test(r.nama + " " + r.kategori); })[0];
+  if (gaji) return gaji.tanggal;
   var rentang = rentang_("bulanlalu", new Date());
   var terbesar = null;
   getDashboardRows_().forEach(function (r) {

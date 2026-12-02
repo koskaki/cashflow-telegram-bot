@@ -556,3 +556,39 @@ function tesBatch11() {
   cek_("pemicu harian pagi & malam terdaftar", PEMICU_HARIAN_.length === 2 && PEMICU_HARIAN_[1][0] === "tugasMalam");
   selesai_();
 }
+
+// Batch 12: transaksi rutin (fungsi murni).
+function tesBatch12() {
+  var kos = parseRutin_("kos 1,5jt bca tgl 1".split(" "));
+  cek_("parser tagihan", kos.nama === "Kos" && kos.nominal === 1500000 && kos.dompet === "BCA" && kos.tanggal === 1 && kos.jenis === "Keluar" && kos.mode === "tanya");
+  var gaji = parseRutin_("gaji kantor 5jt jago tanggal 25 masuk otomatis".split(" "));
+  cek_("parser pemasukan otomatis, nama 2 kata", gaji.nama === "Gaji kantor" && gaji.jenis === "Masuk" && gaji.mode === "otomatis" && gaji.tanggal === 25);
+  cek_("tanpa dompet -> Cash", parseRutin_("listrik 300rb tgl 5".split(" ")).dompet === "Cash");
+  cek_("format salah ditolak", parseRutin_("kos bca tgl 1".split(" ")) === null && parseRutin_("kos 1jt bca tgl 0".split(" ")) === null &&
+    parseRutin_("kos 1jt bca".split(" ")) === null && parseRutin_("kos 1jt bca lain tgl 1".split(" ")) === null);
+
+  cek_("tgl 31 di Februari -> 28", jatuhTempo_(31, new Date(2026, 1, 10)) === 28);
+  cek_("tgl 31 di April -> 30", jatuhTempo_(31, new Date(2026, 3, 1)) === 30);
+  cek_("tgl biasa tetap", jatuhTempo_(15, new Date(2026, 1, 1)) === 15);
+  cek_("kunci bulan", bulanKey_(new Date(2026, 0, 5)) === "01-2026");
+  cek_("kode rutin tetap & tidak beda huruf besar/kecil", kodeRutin_("Kos") === kodeRutin_("kos") && kodeRutin_("Kos") !== kodeRutin_("Listrik"));
+
+  var rutin = [
+    { nama: "Kos", jenis: "Keluar", nominal: 1500000, tanggal: 1, kategori: "Kos", terakhir: "" },
+    { nama: "Listrik", jenis: "Keluar", nominal: 300000, tanggal: 20, kategori: "Listrik", terakhir: "12-2026" },
+    { nama: "Gaji", jenis: "Masuk", nominal: 5000000, tanggal: 25, kategori: "Gaji", terakhir: "" }
+  ];
+  var t = tagihanSampai_(rutin, new Date(2026, 11, 28), 28);
+  // Listrik sudah dicatat bulan Desember, tapi tagihan 20 Januari (sebelum gajian 25 Jan) tetap dihitung.
+  cek_("tagihan sebelum gajian: kos 1 Jan & listrik 20 Jan", t.length === 2 && t.some(function (x) { return x.nama === "Kos" && x.tgl === 1; }) && t.some(function (x) { return x.nama === "Listrik" && x.tgl === 20; }));
+  cek_("tagihan sudah dicatat bulan ini tidak ikut", tagihanSampai_(rutin, new Date(2026, 11, 15), 10).length === 0);
+  cek_("pemasukan rutin bukan tagihan", tagihanSampai_(rutin, new Date(2026, 11, 24), 2).length === 0);
+
+  var r = function (tgl, jenis, nominal, kategori) { return { tanggalRaw: tgl, jenis: jenis, nominal: nominal, kategori: kategori, detail: "-", dompet: "BCA" }; };
+  var rows = [r("01/11/2026", "masuk", 6000000, "Gaji"), r("01/11/2026", "keluar", 1500000, "Kos"), r("15/11/2026", "keluar", 1500000, "Makan"), r("01/12/2026", "keluar", 100000, "Makan")];
+  var f = faktaKeuangan_(rows, [], "", new Date(2026, 11, 28), { hari: 28, tgl: 25 }, rutin);
+  cek_("kategori rutin tidak ikut rata-rata harian", f.lajuHarian === Math.round(1600000 / 58));
+  cek_("kebutuhan = laju x hari + tagihan rutin", f.kebutuhan === f.lajuHarian * 28 + 1500000 + 300000 && f.tagihanRutin.length === 2);
+  cek_("tanpa rutin: tetap jalan", faktaKeuangan_(rows, [], "", new Date(2026, 11, 28), { hari: 28, tgl: 25 }).tagihanRutin.length === 0);
+  selesai_();
+}

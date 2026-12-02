@@ -15,4 +15,5 @@ var BOOTSTRAP_SUPERADMIN_IDS = rawAdmin ? [rawAdmin] : [];
 var SHEET_TRANSAKSI = "Transaksi";
 var SHEET_USERS = "Users";
 var SHEET_BUDGET = "Budget";
+var SHEET_RUTIN = "Rutin";
 var HEADER_ROWS = { Transaksi: 1, Users: 1 };

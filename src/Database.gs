@@ -40,6 +40,9 @@ function ensureSheets_() {
   if (!ss.getSheetByName(SHEET_BUDGET)) {
     ss.insertSheet(SHEET_BUDGET).appendRow(["ChatID", "Kategori", "Limit", "Periode"]);
   }
+  if (!ss.getSheetByName(SHEET_RUTIN)) {
+    ss.insertSheet(SHEET_RUTIN).appendRow(["ChatID", "Nama", "Jenis", "Nominal", "Dompet", "Kategori", "Tanggal", "Mode", "TerakhirDicatat"]);
+  }
 }
 
 // ==========================================

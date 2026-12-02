@@ -603,7 +603,7 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 12 — Transaksi Rutin (Tagihan & Gaji) 🟡
+### Batch 12 — Transaksi Rutin (Tagihan & Gaji) 🟡 (sudah dikerjakan)
 
 **Tujuan:** tagihan tetap (kos, listrik, langganan) dan pemasukan tetap (gaji) tidak terlewat, dan perhitungan konsultasi memasukkan tagihan yang belum dibayar.
 
@@ -622,13 +622,21 @@ Target: minimal 10 dari 12 kasus benar.
 - **Konsultasi (Batch 8):** kebutuhan sampai gajian ditambah tagihan rutin yang jatuh tempo sebelum gajian dan belum dicatat bulan ini (menutup keterbatasan "bayar kos tgl 1 belum ikut dihitung").
 - **Tanggal gajian:** jika `/gajian` belum diatur, pakai tanggal rutin `masuk` berkategori Gaji sebelum menebak dari data.
 
-**File:** `Rutin.gs` (baru), `Database.gs` (sheet `Rutin`), `Konsultasi.gs` (kebutuhan + pemicu pagi), `Meri.gs` (`tglGajian_`), `Main.gs` (perintah & tombol), `Tes.gs`.
+**Catatan implementasi**
+- Kategori transaksi rutin = nama rutin (mis. "Kos"); detail transaksi = "Kos (rutin)".
+- Tombol (✏️/🗑️ di daftar, catat/lewati di hari H) membawa **kode pendek dari nama rutin** (hash), bukan ID di cache: cache maks 6 jam, padahal pesan jam 9 pagi bisa baru ditekan malam. Tombol hari H membawa bulannya, jadi ditekan dua kali atau ditekan setelah dicatat otomatis tidak membuat dobel.
+- `TerakhirDicatat` ditulis dengan awalan `'` agar Sheets tidak mengubah `12-2026` menjadi tanggal.
+- Pemicu pagi sekarang `tugasPagi()` (konsultasi + rutin). `kirimPengingat()` tetap ada dan memanggil `tugasPagi()`, untuk pemicu lama yang belum dipasang ulang; `pasangPemicuHarian()` menghapus pemicu lama itu.
+- Konsultasi: pengeluaran berkategori tagihan rutin **dikeluarkan dari rata-rata harian**, lalu tagihan yang jatuh tempo sebelum gajian ditambahkan terpisah (tidak terhitung dua kali). Tagihan yang sudah dicatat untuk bulan jatuh temponya tidak ikut.
+- Hari H yang terlewat (mis. pemicu gagal jalan) tidak dikejar di hari berikutnya.
+- Menu utama ditambah tombol 🔁 Rutin; panduan & daftar perintah ditambah `/rutin`.
+
+**File:** `Rutin.gs` (baru: penyimpanan, `/rutin`, tombol, `prosesRutinHarian_`, `tagihanSampai_`), `Config.gs` (`SHEET_RUTIN`), `Database.gs` (sheet `Rutin`), `Konsultasi.gs` (`tugasPagi`, kebutuhan + tagihan), `Meri.gs` (`tglGajian_`), `Main.gs` (perintah & tombol), `TelegramAPI.gs` (menu, perintah, panduan), `Tes.gs`.
 
 **Tes otomatis**
-- Parser `/rutin` (nominal, dompet, tgl, masuk, otomatis); tanggal 31 di Februari/April.
-- Jatuh tempo: H-1, hari H, sudah dicatat bulan ini → diam.
-- Tombol catat → transaksi tersimpan + `TerakhirDicatat` terisi; klik dua kali tidak dobel; lewati → tidak dicatat, tidak ditanya lagi bulan itu.
-- Konsultasi: tagihan sebelum gajian menambah kebutuhan; yang sesudah gajian / sudah dicatat tidak.
+- `tesBatch12()`: parser (tagihan, pemasukan otomatis, nama 2 kata, tanpa dompet, format salah), jatuh tempo tgl 31 di Februari/April, kunci bulan, kode rutin, tagihan sebelum gajian (termasuk bulan berikutnya, yang sudah dicatat, pemasukan bukan tagihan), laju harian tanpa kategori rutin, kebutuhan + tagihan.
+- Simulasi di Node lintas tanggal (28 skenario): tambah/perbarui/format salah/tgl 32, daftar + tombol ✏️/🗑️, tanggal gajian dari rutin gaji, konsultasi (tagihan sesudah vs sebelum gajian, rata-rata tanpa kos, alasan menyebut tagihan), H-1, hari H otomatis, pemicu jalan dua kali, hari H tanya + tombol ditekan malam hari, tombol dua kali, tgl 31 di Februari (H-1 & hari H), lewati, hapus (perintah & tombol), tombol rutin yang sudah dihapus, user lain.
+- Regresi: isi sheet skenario lama sama; pemicu pagi = `tugasPagi`.
 
 **Tes manual**
 - [ ] `/rutin kos 1,5jt bca tgl <besok>` → besok pagi muncul pengingat H-1, lusa muncul tombol catat.

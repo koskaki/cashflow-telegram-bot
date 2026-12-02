@@ -121,7 +121,7 @@ function kirimMenu_(ctx) {
   var keyboard = [
     [{ text: "📊 Ringkasan", callback_data: "menu_ringkasan" }, { text: "📝 Detail", callback_data: "menu_detail" }],
     [{ text: "💡 Evaluasi Meri", callback_data: "menu_evaluasi" }, { text: "💼 Saldo & Total", callback_data: "btn_ringkasan_semua" }],
-    [{ text: "🔍 Cari", callback_data: "menu_cari" }, { text: "💰 Budget", callback_data: "menu_budget" }],
+    [{ text: "🔍 Cari", callback_data: "menu_cari" }, { text: "💰 Budget", callback_data: "menu_budget" }, { text: "🔁 Rutin", callback_data: "menu_rutin" }],
     [{ text: "📥 Unduh CSV", callback_data: "btn_ekspor_file" }, { text: "❓ Panduan", callback_data: "btn_cara_input" }]
   ];
   if (isAdmin_(ctx.user)) keyboard.push([{ text: "👥 Kelola Pengguna", callback_data: "btn_users_list" }]);
@@ -168,6 +168,7 @@ function pasangDaftarPerintah() {
     { command: "ekspor", description: "Unduh semua transaksi (CSV)" },
     { command: "saldo", description: "Lihat/samakan saldo dompet (mis. /saldo bca 2,5jt)" },
     { command: "budget", description: "Lihat/atur budget (mis. /budget makan 1,5jt)" },
+    { command: "rutin", description: "Tagihan & gaji bulanan (mis. /rutin kos 1,5jt bca tgl 1)" },
     { command: "cerewet", description: "Atur komentar Meri: off / normal / bawel" },
     { command: "gajian", description: "Atur tanggal gajian (mis. /gajian 25)" },
     { command: "pengingat", description: "Pengingat malam kalau belum mencatat: on / off" },
@@ -201,7 +202,8 @@ function sendCaraInput(ctx) {
     "7️⃣ <b>Budget & komentar Meri:</b>\n" +
     "<code>/budget makan 1,5jt</code> → aku ingatkan saat hampir habis/jebol\n" +
     "<code>/budget</code> → lihat sisa budget\n" +
-    "<code>/cerewet off | normal | bawel</code> → atur seberapa sering aku berkomentar\n\n" +
+    "<code>/cerewet off | normal | bawel</code> → atur seberapa sering aku berkomentar\n" +
+    "<code>/rutin kos 1,5jt bca tgl 1</code> → tagihan bulanan: aku ingatkan H-1 dan tanya di hari H\n\n" +
     "8️⃣ <b>Tanya Meri sebelum beli:</b>\n" +
     "<i>\"aku beli sepatu 800rb nggak ya?\"</i> → aku hitung uang amanmu sampai gajian: gas, tunda, atau jangan\n\n" +
     "9️⃣ <b>Saldo:</b> <code>/saldo</code> lihat saldo tiap dompet; <code>/saldo bca 2,5jt</code> samakan dengan saldo asli (bukan pemasukan/pengeluaran)\n\n" +

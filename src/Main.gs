@@ -110,6 +110,9 @@ function prosesTombol_(ctx, data) {
   if (data === "menu_utama") return kirimMenu_(ctx);
   if (data === "menu_cari") return tampilkan_(ctx, TEKS_BANTUAN_CARI_, [TOMBOL_MENU_]);
   if (data === "menu_budget") return kirimBudget_(ctx, "");
+  if (data === "menu_rutin") return kirimRutin_(ctx, "");
+  if (data.indexOf("rute_") === 0 || data.indexOf("ruth_") === 0) return tombolRutin_(ctx, data.charAt(3), id);
+  if (data.indexOf("rcat_") === 0 || data.indexOf("rlew_") === 0) return tombolRutinHariH_(ctx, data.substring(1, 4), data.split("_")[1], id);
   // Konsultasi "beli nggak ya?"
   if (data.indexOf("kbeli_") === 0) return tombolJadiBeli_(ctx, id);
   if (data.indexOf("kbd_") === 0) return tombolBayarKonsultasi_(ctx, data.split("_")[1], Number(id));
@@ -230,6 +233,7 @@ function prosesPesan_(ctx, message) {
     "/saldo": function () { perintahSaldo_(ctx, msgText); },
     "/nama": function () { sendMessage(chatId, aturNama_(ctx, msgText)); },
     "/pengingat": function () { sendMessage(chatId, aturPengingat_(ctx, parts[1])); },
+    "/rutin": function () { perintahRutin_(ctx, msgText); },
     "/pindahakun": function () { perintahPindahAkun_(ctx, msgText); },
     "/panduan": function () { sendCaraInput(ctx); },
     "/daftar": function () { sendMessage(chatId, "Akunmu sudah aktif terdaftar sebagai <b>" + user.Role + "</b> kok. Siap dipakai!"); },
