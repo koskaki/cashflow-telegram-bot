@@ -35,79 +35,176 @@ function bersihkanJson_(teks) {
   return teks.replace(/```json/gi, "").replace(/```/g, "").trim();
 }
 
-// Analisis struk menggunakan Gemini Vision
-function parseStrukWithGemini_(imageBlob) {
+// ==========================================
+// STRUK / NOTA / BUKTI TRANSFER
+// ==========================================
+
+var SKEMA_STRUK_ = {
+  type: "OBJECT",
+  properties: {
+    nominal: { type: "NUMBER" },
+    jenis: { type: "STRING", enum: ["Keluar", "Masuk"] },
+    kategori: { type: "STRING" },
+    detail: { type: "STRING" },
+    tanggal: { type: "STRING" },
+    dompet: { type: "STRING" },
+    dompet_dari_catatan: { type: "BOOLEAN" }
+  },
+  required: ["nominal", "jenis", "kategori", "detail", "tanggal", "dompet", "dompet_dari_catatan"]
+};
+
+// Baca struk/nota/bukti transfer (gambar atau PDF).
+// Hasil: { nominal, jenis, kategori, detail, tanggal, dompet, dompetDariCatatan } atau { error }.
+function parseStrukWithGemini_(blob, mimeType, catatan, daftarDompet) {
   try {
-    if (!imageBlob) return { error: "Gambar struk kosong atau tidak valid." };
+    if (!blob) return { error: "File struk kosong atau tidak valid." };
 
-    var mimeType = imageBlob.getContentType();
-    if (!mimeType || mimeType.indexOf("image/") !== 0) mimeType = "image/jpeg";
-
-    var promptText = "Kamu adalah asisten keuangan OCR struk belanja. Analisis gambar ini.\n" +
-      "Ambil nominal TOTAL AKHIR belanja yang harus dibayar konsumen.\n" +
-      "Keluarkan HANYA JSON murni tanpa markdown, tanpa penjelasan apa pun, contoh persis:\n" +
-      "{\"nominal\": 114800, \"kategori\": \"Belanja\", \"detail\": \"Indomaret\"}\n" +
-      "Catatan: 'nominal' harus berupa angka bulat integer murni (tanpa titik, tanpa koma, tanpa Rp).";
+    var prompt = "Kamu membaca struk belanja, nota, bukti transfer, screenshot m-banking, atau e-receipt (gambar atau PDF).\n" +
+      "- nominal: TOTAL AKHIR yang dibayar/diterima, angka bulat rupiah. Jika ini bukan bukti transaksi atau total tidak terbaca, isi 0.\n" +
+      "- jenis: Keluar untuk belanja/pembayaran/transfer keluar; Masuk untuk bukti uang yang DITERIMA user.\n" +
+      "- kategori: satu kata, mis. Belanja, Makan, Transportasi, Tagihan.\n" +
+      "- detail: nama toko/penerima/pengirim, singkat.\n" +
+      "- tanggal: tanggal transaksi format dd/MM/yyyy, kosongkan jika tidak tercetak.\n" +
+      "- dompet: metode bayar jika terlihat atau disebut di catatan (QRIS/debit BCA = BCA, tunai = Cash, GoPay, dst.). " +
+      "Pakai nama persis dari daftar dompet user jika cocok: " + (daftarDompet || []).join(", ") + ". Kosongkan jika tidak tahu.\n" +
+      "- dompet_dari_catatan: true hanya jika dompet disebut jelas di catatan user.\n" +
+      "Catatan user: " + (catatan ? "\"" + catatan + "\"" : "(tidak ada)");
 
     var hasil = gemini_([
-      { text: promptText },
-      { inline_data: { mime_type: mimeType, data: Utilities.base64Encode(imageBlob.getBytes()) } }
-    ], { temperature: 0.1, response_mime_type: "application/json" });
+      { text: prompt },
+      { inline_data: { mime_type: mimeType, data: Utilities.base64Encode(blob.getBytes()) } }
+    ], { temperature: 0.1, response_mime_type: "application/json", response_schema: SKEMA_STRUK_ });
     if (hasil.error) return hasil;
 
-    var parsed = JSON.parse(bersihkanJson_(hasil.teks));
-    var nominalInt = (typeof parsed.nominal === "number")
-      ? Math.round(parsed.nominal)
-      : parseInt(String(parsed.nominal || "").replace(/[^0-9]/g, ""), 10) || 0;
-
-    if (nominalInt <= 0) return { error: "Nominal tidak terbaca atau 0." };
+    var r = JSON.parse(bersihkanJson_(hasil.teks));
+    var nominal = parseNominal_(r.nominal);
+    if (nominal <= 0) return { error: "Nominal tidak terbaca atau bukan struk." };
 
     return {
-      nominal: nominalInt,
-      kategori: String(parsed.kategori || "Belanja").substring(0, 15),
-      detail: String(parsed.detail || "Struk Belanja").substring(0, 20)
+      nominal: nominal,
+      jenis: r.jenis === "Masuk" ? "Masuk" : "Keluar",
+      kategori: String(r.kategori || "Belanja").substring(0, 20),
+      detail: String(r.detail || "Struk").substring(0, 30),
+      tanggal: String(r.tanggal || ""),
+      dompet: r.dompet ? normalizeDompet_(r.dompet) : "",
+      dompetDariCatatan: !!(catatan && r.dompet_dari_catatan && r.dompet)
     };
   } catch (err) {
     return { error: "Crash Script: " + err.message };
   }
 }
 
-// Teks bebas: hasilnya transaksi ({tipe:"transaksi", ...}), pindah dompet ({tipe:"transfer", ...}) atau obrolan ({tipe:"chat", pesan}).
-function prosesPesanDenganGemini_(userText, user) {
+// ==========================================
+// TEKS BEBAS
+// ==========================================
+
+var SKEMA_TX_ = {
+  type: "OBJECT",
+  properties: {
+    jenis: { type: "STRING", enum: ["Masuk", "Keluar"] },
+    nominal: { type: "NUMBER" },
+    dompet: { type: "STRING" },
+    kategori: { type: "STRING" },
+    detail: { type: "STRING" },
+    tanggal: { type: "STRING" }
+  }
+};
+
+var SKEMA_PESAN_ = {
+  type: "OBJECT",
+  properties: {
+    tipe: { type: "STRING", enum: ["transaksi", "transfer", "ubah", "chat"] },
+    transaksi: { type: "ARRAY", items: SKEMA_TX_ },
+    transfer: {
+      type: "OBJECT",
+      properties: { nominal: { type: "NUMBER" }, dari: { type: "STRING" }, ke: { type: "STRING" }, biaya: { type: "NUMBER" } }
+    },
+    ubah: SKEMA_TX_,
+    pesan: { type: "STRING" }
+  },
+  required: ["tipe"]
+};
+
+// Teks bebas. Hasil salah satu:
+//   { tipe: "transaksi", transaksi: [{ jenis, nominal, dompet, kategori, detail, tanggal }, ...] }
+//   { tipe: "transfer", nominal, dari, ke, biaya }
+//   { tipe: "ubah", ubah: { field yang berubah saja } }
+//   { tipe: "chat", pesan }
+// konteksBalasan: ringkasan transaksi yang di-reply user (boleh kosong).
+function prosesPesanDenganGemini_(userText, user, konteksBalasan) {
   var namaUser = user && user.Nama;
   try {
     var prompt = personaMeri_(user) + "\n" +
-      "Tugasmu menganalisis pesan:\n" +
-      "1. JIKA PESAN BERISI PENCATATAN KEUANGAN (pemasukan/pengeluaran bahasa sehari-hari, misal: 'habis beli makan 25rb pake cash', 'tadi jajan boba 20k bri', 'gajian 5jt masuk jago'):\n" +
-      "   Keluarkan HANYA JSON murni tanpa markdown, persis seperti ini:\n" +
-      "   {\"tipe\": \"transaksi\", \"jenis\": \"Keluar\", \"nominal\": 25000, \"dompet\": \"Cash\", \"kategori\": \"Makan\", \"detail\": \"Beli makan\"}\n" +
-      "   (Catatan: 'jenis' wajib 'Masuk' atau 'Keluar'. 'nominal' berupa integer bulat tanpa titik/Rp. Jika dompet tidak disebutkan, isi 'Cash').\n\n" +
-      "2. JIKA PESAN ADALAH PINDAH UANG ANTAR DOMPET MILIK USER SENDIRI (transfer antar rekening/e-wallet sendiri, tarik tunai = dari bank ke Cash, setor tunai = dari Cash ke bank, top up e-wallet dari bank):\n" +
-      "   Keluarkan HANYA JSON murni tanpa markdown, persis seperti ini:\n" +
-      "   {\"tipe\": \"transfer\", \"nominal\": 500000, \"dari\": \"BCA\", \"ke\": \"Gopay\", \"biaya\": 0}\n" +
-      "   ('biaya' = biaya admin jika disebut, selain itu 0. Kirim uang ke ORANG LAIN, bayar tagihan, atau top up game BUKAN pindah dompet: catat sebagai transaksi Keluar. Jika dompet asal atau tujuan tidak jelas, jangan keluarkan JSON; tanyakan singkat).\n\n" +
-      "3. JIKA PESAN BUKAN TRANSAKSI (curhat boros, tanya tips hemat, sapaan unik):\n" +
-      "   Jawab maksimal 4 kalimat, ramah dan suportif layaknya teman akrab.";
+      "DATA USER:\n" +
+      "- Dompet: " + getDaftarDompetUser_(user && user.ChatID).join(", ") + "\n" +
+      "- Kategori yang biasa dipakai: " + (kategoriUser_(user && user.ChatID).join(", ") || "-") + "\n" +
+      "- Hari ini: " + hariIni_() + "\n" +
+      (konteksBalasan ? "- User sedang membalas (reply) transaksi ini: " + konteksBalasan + "\n" : "") +
+      "\nTentukan 'tipe' pesan user, lalu isi field yang sesuai:\n" +
+      "- transaksi: mencatat pemasukan/pengeluaran. Satu pesan bisa berisi beberapa transaksi " +
+      "('kopi 20rb sama roti 15rb pake bri' = 2 transaksi, keduanya BRI). " +
+      "jenis Masuk/Keluar; nominal angka bulat rupiah ('25rb' = 25000, '1,5jt' = 1500000, 'cepek' = 100000); " +
+      "dompet pakai nama dari daftar dompet jika cocok, jika tidak disebut isi Cash; " +
+      "kategori pakai kategori yang biasa dipakai jika cocok; " +
+      "tanggal dd/MM/yyyy dihitung dari kata seperti 'kemarin' atau 'senin lalu', jika tidak disebut isi hari ini.\n" +
+      "- transfer: pindah uang antar dompet MILIK USER SENDIRI (transfer antar rekening/e-wallet sendiri, tarik tunai = bank ke Cash, " +
+      "setor tunai = Cash ke bank, top up e-wallet dari bank). biaya = biaya admin jika disebut, selain itu 0. " +
+      "Kirim uang ke ORANG LAIN, bayar tagihan, atau top up game BUKAN transfer, melainkan transaksi Keluar.\n" +
+      "- ubah: user ingin mengubah transaksi yang dibalasnya atau yang baru saja dicatat " +
+      "('ubah jadi 30rb', 'yang tadi pakai BRI deh', 'kategorinya jajan'). Isi di 'ubah' HANYA field yang berubah.\n" +
+      "- chat: selain itu (curhat, tanya tips, sapaan), atau info kurang jelas (mis. dompet asal/tujuan transfer tidak disebut). " +
+      "Jawab di 'pesan', maksimal 4 kalimat, ramah seperti teman akrab.\n\n" +
+      "Pesan User: \"" + userText + "\"";
 
-    var hasil = gemini_([{ text: prompt + "\n\nPesan User: \"" + userText + "\"" }], { temperature: 0.4 });
+    var hasil = gemini_([{ text: prompt }], { temperature: 0.4, response_mime_type: "application/json", response_schema: SKEMA_PESAN_ });
     if (hasil.error) return { tipe: "chat", pesan: responTidakDikenali_(namaUser) };
 
+    var r;
     try {
-      var parsed = JSON.parse(bersihkanJson_(hasil.teks));
-      if (parsed.tipe === "transaksi" && parsed.nominal > 0) return parsed;
-      if (parsed.tipe === "transfer") {
-        var p = { tipe: "transfer", nominal: parseNominal_(parsed.nominal), dari: normalizeDompet_(parsed.dari || ""),
-                  ke: normalizeDompet_(parsed.ke || ""), biaya: parseNominal_(parsed.biaya) };
-        if (p.nominal > 0 && parsed.dari && parsed.ke && p.dari !== p.ke) return p;
-        return { tipe: "chat", pesan: "Mau pindahin uangnya dari dompet mana ke dompet mana ya? Contoh: transfer 500rb bca ke gopay" };
-      }
+      r = JSON.parse(bersihkanJson_(hasil.teks));
     } catch (e) {
-      // Bukan JSON, berarti balasan obrolan biasa
+      return { tipe: "chat", pesan: hasil.teks }; // model mengabaikan skema dan menjawab teks biasa
     }
-    return { tipe: "chat", pesan: hasil.teks };
+    return rapikanHasilAi_(r, namaUser);
   } catch (err) {
     return { tipe: "chat", pesan: responTidakDikenali_(namaUser) };
   }
+}
+
+// Validasi hasil AI sebelum dipakai: angka benar, field wajib ada. Yang tidak valid jadi obrolan.
+function rapikanHasilAi_(r, namaUser) {
+  if (r.tipe === "transaksi") {
+    var list = (r.transaksi || []).map(function (t) {
+      return {
+        jenis: normalizeJenis_(t.jenis) || "Keluar",
+        nominal: parseNominal_(t.nominal),
+        dompet: t.dompet || "Cash",
+        kategori: t.kategori || "Umum",
+        detail: t.detail || "-",
+        tanggal: tanggalTransaksi_(t.tanggal)
+      };
+    }).filter(function (t) { return t.nominal > 0; });
+    if (list.length) return { tipe: "transaksi", transaksi: list };
+  }
+
+  if (r.tipe === "transfer" && r.transfer) {
+    var p = { tipe: "transfer", nominal: parseNominal_(r.transfer.nominal), dari: normalizeDompet_(r.transfer.dari || ""),
+              ke: normalizeDompet_(r.transfer.ke || ""), biaya: parseNominal_(r.transfer.biaya) };
+    if (p.nominal > 0 && r.transfer.dari && r.transfer.ke && p.dari !== p.ke) return p;
+    return { tipe: "chat", pesan: "Mau pindahin uangnya dari dompet mana ke dompet mana ya? Contoh: transfer 500rb bca ke gopay" };
+  }
+
+  if (r.tipe === "ubah" && r.ubah) {
+    var u = {};
+    if (normalizeJenis_(r.ubah.jenis)) u.jenis = normalizeJenis_(r.ubah.jenis);
+    if (parseNominal_(r.ubah.nominal) > 0) u.nominal = parseNominal_(r.ubah.nominal);
+    if (r.ubah.dompet) u.dompet = r.ubah.dompet;
+    if (r.ubah.kategori) u.kategori = r.ubah.kategori;
+    if (r.ubah.detail) u.detail = r.ubah.detail;
+    if (Object.keys(u).length) return { tipe: "ubah", ubah: u };
+  }
+
+  return { tipe: "chat", pesan: r.pesan || responTidakDikenali_(namaUser) };
 }
 
 // Evaluasi keuangan per periode. Hasil sudah aman untuk pesan HTML.

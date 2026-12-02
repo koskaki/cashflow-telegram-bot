@@ -268,3 +268,35 @@ function tesBatch4() {
   cek_("pesan tersimpan ringkas", pesan.indexOf("<b>Keluar Rp 25.000</b> • BCA") !== -1 && pesan.indexOf(" — ") === -1);
   selesai_();
 }
+
+// Batch 5: struk & input AI (fungsi murni, tanpa memanggil Gemini).
+function tesBatch5() {
+  var hariIni = hariIni_();
+  cek_("tanggal valid dipakai", tanggalTransaksi_("1/11/2024") === "01/11/2024");
+  cek_("tanggal pakai tanda - juga", tanggalTransaksi_("05-11-2024") === "05/11/2024");
+  cek_("tanggal kosong -> hari ini", tanggalTransaksi_("") === hariIni);
+  cek_("tanggal ngawur -> hari ini", tanggalTransaksi_("31/02/2024") === hariIni && tanggalTransaksi_("kemarin") === hariIni);
+  cek_("tanggal masa depan -> hari ini", tanggalTransaksi_("01/01/2999") === hariIni);
+
+  cek_("token dari pesan baru (🔖)", ambilTokenBalasan_("Oke\n\nKeluar Rp 1 • Cash\n🔖 AB12C") === "AB12C");
+  cek_("token dari pesan lama (Token:)", ambilTokenBalasan_("🏷️ Token: ZZ9KQ") === "ZZ9KQ");
+  cek_("pesan tanpa token", ambilTokenBalasan_("Halo") === null && ambilTokenBalasan_(undefined) === null);
+
+  var multi = rapikanHasilAi_({ tipe: "transaksi", transaksi: [
+    { jenis: "keluar", nominal: "20rb", dompet: "bri", kategori: "Jajan", detail: "Kopi", tanggal: "" },
+    { jenis: "Keluar", nominal: 0, dompet: "bri" }] }, "Budi");
+  cek_("transaksi bernominal 0 dibuang", multi.tipe === "transaksi" && multi.transaksi.length === 1);
+  cek_("nominal & jenis dirapikan", multi.transaksi[0].nominal === 20000 && multi.transaksi[0].jenis === "Keluar" && multi.transaksi[0].tanggal === hariIni);
+  cek_("transaksi kosong -> obrolan", rapikanHasilAi_({ tipe: "transaksi", transaksi: [] }, "Budi").tipe === "chat");
+  cek_("transfer tanpa dompet -> tanya", rapikanHasilAi_({ tipe: "transfer", transfer: { nominal: 100000, dari: "BCA" } }, "Budi").tipe === "chat");
+  cek_("transfer valid", rapikanHasilAi_({ tipe: "transfer", transfer: { nominal: 100000, dari: "bca", ke: "gopay", biaya: 0 } }, "Budi").ke === "Gopay");
+  var ubah = rapikanHasilAi_({ tipe: "ubah", ubah: { dompet: "BRI", nominal: 0 } }, "Budi");
+  cek_("ubah hanya field yang terisi", ubah.tipe === "ubah" && ubah.ubah.dompet === "BRI" && !("nominal" in ubah.ubah));
+  cek_("ubah kosong -> obrolan", rapikanHasilAi_({ tipe: "ubah", ubah: {} }, "Budi").tipe === "chat");
+  cek_("obrolan memakai pesan AI", rapikanHasilAi_({ tipe: "chat", pesan: "Halo" }, "Budi").pesan === "Halo");
+  cek_("skema AI punya tipe ubah", SKEMA_PESAN_.properties.tipe.enum.indexOf("ubah") !== -1);
+
+  var kb = tombolDompetStruk_("K7X2A", "Masuk", ["Jago", "Cash"]);
+  cek_("callback struk tetap <= 64 byte", [].concat.apply([], kb).every(function (t) { return bytes_(t.callback_data) <= 64; }) && bytes_("jenis_struk_K7X2A_Keluar") <= 64);
+  selesai_();
+}

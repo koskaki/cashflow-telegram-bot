@@ -302,6 +302,16 @@ function getDaftarDompetUser_(chatId) {
   return list;
 }
 
+// Kategori yang pernah dipakai user, paling sering dulu (maks 15). Dikirim ke AI supaya kategorinya konsisten.
+function kategoriUser_(chatId) {
+  var hitung = {};
+  getDashboardRows_().forEach(function (r) {
+    if (String(r.chatId) !== String(chatId) || r.pindah || !r.kategori || r.kategori === "-") return;
+    hitung[r.kategori] = (hitung[r.kategori] || 0) + 1;
+  });
+  return Object.keys(hitung).sort(function (a, b) { return hitung[b] - hitung[a]; }).slice(0, 15);
+}
+
 // ==========================================
 // EKSPOR LAPORAN KE EXCEL / CSV UNTUK USER
 // ==========================================

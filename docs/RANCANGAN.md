@@ -302,42 +302,52 @@ Selain itu, ±60 skenario (perintah, tombol, struk, AI, 3 role, user tak terdaft
 
 ---
 
-### Batch 5 — Struk & Input AI Lebih Pintar 🟡
+### Batch 5 — Struk & Input AI Lebih Pintar 🟡 (sudah dikerjakan)
 
 **Tujuan:** fitur yang paling sering dipakai (struk dan bahasa bebas) jadi lebih akurat dan lebih sedikit langkah.
 
-**Isi**
-- Lampiran E-7: caption foto dibaca, gambar sebagai file diterima, PDF dan screenshot m-banking, satu langkah pilih dompet dengan tebakan ⭐, tanggal dari struk, opsi pecah per item, foto buram dijawab ramah.
-- Lampiran D.1:
-  - `responseSchema`.
-  - Daftar dompet dan kategori user ikut dikirim ke AI.
-  - Beberapa transaksi dalam satu pesan.
-  - Tanggal relatif.
-  - Edit lewat balasan ("ubah jadi 30rb") dan lewat kalimat bebas yang merujuk transaksi terakhir ("yang tadi pakai BRI deh"; dipindah dari Batch 4).
+**Isi (sudah dikerjakan)**
+- **`responseSchema`** untuk teks bebas (`SKEMA_PESAN_`: tipe `transaksi` / `transfer` / `ubah` / `chat`) dan struk (`SKEMA_STRUK_`). Hasil AI divalidasi di `rapikanHasilAi_()` (nominal `"15rb"` dibaca 15000, nominal 0 dibuang, field kosong jadi obrolan). Jika model tetap menjawab teks biasa, jawabannya dikirim sebagai obrolan.
+- **Data user di prompt:** daftar dompet dan kategori yang paling sering dipakai (`kategoriUser_`, maks 15).
+- **Beberapa transaksi dalam satu pesan** → masing-masing dicatat dan mendapat pesan + tombolnya sendiri.
+- **Tanggal relatif** ("kemarin", "senin lalu") dihitung AI. `tanggalTransaksi_()` menolak tanggal tidak valid atau di masa depan (jadi hari ini). Tanggal selain hari ini ditampilkan `📅` di pesan.
+- **Ubah lewat kalimat bebas** (tipe `ubah`, hanya field yang berubah):
+  - Reply pesan transaksi + "ubah jadi 30rb" → transaksi yang di-reply (token diambil dari `🔖`, atau `Token:` di pesan lama). Isi transaksinya ikut dikirim ke AI sebagai konteks.
+  - Tanpa reply ("yang tadi pakai BRI deh") → transaksi terakhir yang dicatat (disimpan di cache `terakhir_<chatId>`).
+  - Pindah dompet tidak bisa diubah; tanpa transaksi terakhir, Meri bertanya yang mana.
+- **`perbaruiTransaksi_()`** dipakai bersama oleh `/edit`, 💳 Ganti Dompet, dan ubah lewat AI.
+- **Struk:**
+  - Caption dibaca. Jika dompet disebut di caption ("pake BRI"), langsung tercatat tanpa memilih.
+  - Foto yang dikirim sebagai **file** dan **PDF** diterima (mime asli dikirim ke Gemini). Dokumen lain diabaikan.
+  - Screenshot bukti transfer / m-banking: AI menentukan jenis (uang diterima = Masuk).
+  - **Satu langkah:** langsung pilih dompet; tebakan dari metode bayar ditaruh paling depan dengan ⭐; tombol `🔄 Ini uang masuk/keluar` untuk membalik jenis di pesan yang sama.
+  - Tanggal tercetak di struk dipakai.
+  - Bukan struk / nominal tidak terbaca → kalimat Meri yang ramah.
 
-**File:** `Gemini.gs`, `Main.gs`
+**Tidak dikerjakan:** "pecah per item" (opsional di Lampiran E-7). Butuh alur tombol tersendiri; bisa ditambahkan nanti jika sering dibutuhkan.
 
-**Tes otomatis `tesBatch5()`** (bagian yang tidak memanggil Gemini)
-```js
-cek_("dompet AI dicocokkan ke daftar user", cocokkanDompet_("gopay", ["Cash","GoPay"]) === "GoPay");
-cek_("tanggal struk dipakai", tanggalTransaksi_({tanggal:"30/11/2026"}) === "30/11/2026");
-cek_("tanpa tanggal = hari ini", tanggalTransaksi_({}) === hariIni_());
-```
+**File:** `Gemini.gs`, `Main.gs`, `TelegramAPI.gs` (`kategoriUser_`), `Tes.gs`.
+
+**Tes otomatis**
+- `tesBatch5()`: `tanggalTransaksi_` (valid, pemisah `-`, kosong, 31 Feb, masa depan), `ambilTokenBalasan_` (format baru & lama), `rapikanHasilAi_` (multi transaksi, nominal 0, transfer tidak lengkap/valid, ubah parsial/kosong, obrolan), skema, panjang callback.
+- Simulasi di Node (Gemini tiruan): 2 transaksi + tanggal kemarin, tanggal masa depan ditolak, prompt berisi dompet & kategori, ubah transaksi terakhir, ubah lewat reply (format baru & lama), ubah tanpa token, jawaban non-JSON, struk + caption langsung tersimpan, PDF + ⭐ + balik jenis, dokumen zip diabaikan, bukan struk.
+- Regresi: skenario lama → isi sheet sama, kecuali dompet struk (alur pilih dompet berubah).
 
 **Tes manual: kalimat dan gambar uji** (simpan sebagai daftar tetap, ulangi setiap ada perubahan prompt)
 - [ ] `kopi 20rb sama roti 15rb pake bri` → 2 transaksi, keduanya BRI.
-- [ ] `kemarin isi bensin 50rb` → tanggal kemarin.
+- [ ] `kemarin isi bensin 50rb` → tanggal kemarin (ada 📅).
 - [ ] `gajian 5jt masuk jago` → Masuk, Jago.
 - [ ] `tadi jajan boba 20k` → Keluar, Cash.
-- [ ] Balas pesan transaksi dengan `ubah jadi 30rb` → nominal berubah.
-- [ ] Foto struk Indomaret → total benar, tebakan dompet sesuai metode bayar.
+- [ ] Reply pesan transaksi dengan `ubah jadi 30rb` → nominal transaksi itu berubah.
+- [ ] Setelah mencatat, ketik `yang tadi pakai BRI deh` → dompet transaksi terakhir jadi BRI.
+- [ ] Foto struk Indomaret → total benar, tebakan dompet ⭐ sesuai metode bayar.
 - [ ] Foto struk + caption `pake BRI` → langsung tersimpan ke BRI.
 - [ ] Struk dikirim sebagai **file** → terbaca.
 - [ ] Screenshot bukti transfer masuk → jenis Masuk.
 - [ ] PDF invoice → terbaca.
 - [ ] Foto bukan struk (misalnya foto kucing) → Meri menjawab ramah, tanpa error teknis.
 
-Target: minimal 9 dari 11 kasus benar.
+Target: minimal 10 dari 12 kasus benar.
 
 **Selesai jika:** `tesBatch5()` lolos dan target kasus manual tercapai.
 

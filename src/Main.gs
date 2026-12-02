@@ -132,7 +132,8 @@ function prosesTombol_(ctx, data) {
   if (data.indexOf("reject_reg_") === 0) return tombolTolakPendaftar_(ctx, id);
 
   // Struk
-  if (data.indexOf("confirm_struk_") === 0) return tombolPilihDompetStruk_(ctx, data.split("_")[2], id);
+  if (data.indexOf("jenis_struk_") === 0) return tampilkanStruk_(ctx, data.split("_")[2], id);
+  if (data.indexOf("confirm_struk_") === 0) return tampilkanStruk_(ctx, id, data.split("_")[2]); // tombol versi lama
   if (data.indexOf("save_struk_") === 0) {
     var p = data.split("_");
     return tombolSimpanStruk_(ctx, p[2], p[3], Number(p[4]));
@@ -174,7 +175,10 @@ function prosesPesan_(ctx, message) {
     }
   }
 
-  if (message.photo) return prosesFotoStruk_(ctx, message.photo);
+  // Struk: foto, atau dokumen gambar/PDF (foto yang dikirim sebagai file kualitasnya lebih bagus)
+  var dok = message.document;
+  if (message.photo) return prosesFotoStruk_(ctx, { id: message.photo[message.photo.length - 1].file_id, mime: "image/jpeg" }, message.caption);
+  if (dok && /^(image\/|application\/pdf)/.test(dok.mime_type || "")) return prosesFotoStruk_(ctx, { id: dok.file_id, mime: dok.mime_type }, message.caption);
   if (!message.text) return;
 
   var msgText = message.text.trim();
@@ -242,19 +246,41 @@ function prosesPesan_(ctx, message) {
 
   // Teks bebas: AI menentukan apakah ini transaksi atau obrolan
   ketik_(chatId);
-  var ai = prosesPesanDenganGemini_(msgText, user);
+  // Jika user me-reply pesan transaksi, transaksi itulah yang dimaksud ("ubah jadi 30rb").
+  var balasan = message.reply_to_message;
+  ctx.tokenBalasan = balasan ? ambilTokenBalasan_(balasan.text || balasan.caption) : null;
+  var txBalasan = ctx.tokenBalasan ? cariTransaksiMilik_(ctx.tokenBalasan, user, "mengubah") : null;
+  var konteks = txBalasan && typeof txBalasan !== "string"
+    ? txBalasan.data[3] + " Rp " + rp_(txBalasan.data[5]) + ", dompet " + txBalasan.data[4] + ", kategori " + txBalasan.data[6] + ", detail " + txBalasan.data[7]
+    : "";
+
+  var ai = prosesPesanDenganGemini_(msgText, user, konteks);
   if (ai.tipe === "transfer") return catatPindahDompet_(ctx, ai);
-  if (ai.tipe !== "transaksi") {
-    catatRiwayat_(chatId, "Meri", ai.pesan);
-    return sendMessage(chatId, esc_(ai.pesan));
+  if (ai.tipe === "ubah") return ubahTransaksi_(ctx, ai.ubah);
+  if (ai.tipe === "transaksi") {
+    return ai.transaksi.forEach(function (tx) { catatDanKirim_(ctx, null, tx.tanggal, tx); });
   }
-  catatDanKirim_(ctx, null, hariIni_(), {
-    jenis: ai.jenis, nominal: ai.nominal, dompet: ai.dompet, kategori: ai.kategori || "Umum", detail: ai.detail || "-"
-  });
+  catatRiwayat_(chatId, "Meri", ai.pesan);
+  sendMessage(chatId, esc_(ai.pesan));
 }
 
 function hariIni_() {
   return Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy");
+}
+
+// Tanggal dd/MM/yyyy dari AI/struk. Kosong, tidak valid, atau di masa depan -> hari ini.
+function tanggalTransaksi_(teks) {
+  var m = String(teks || "").trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+  if (!m) return hariIni_();
+  var d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  if (d.getDate() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1 || d > new Date()) return hariIni_();
+  return pad2_(d.getDate()) + "/" + pad2_(d.getMonth() + 1) + "/" + d.getFullYear();
+}
+
+// Ambil token dari teks pesan bot yang di-reply ("🔖 AB12C", atau format lama "Token: AB12C").
+function ambilTokenBalasan_(teks) {
+  var m = String(teks || "").match(/(?:🔖|Token:)\s*([A-Z0-9]{4,})/);
+  return m ? m[1] : null;
 }
 
 // ==========================================
@@ -285,6 +311,7 @@ function pesanTersimpan_(kalimat, tx, token) {
   return kalimat + "\n\n" +
     "<b>" + esc_(normalizeJenis_(tx.jenis) || tx.jenis) + " Rp " + rp_(tx.nominal) + "</b> • " + esc_(normalizeDompet_(tx.dompet)) + "\n" +
     "🏷️ " + keterangan + "\n" +
+    (tx.tanggal && tx.tanggal !== hariIni_() ? "📅 " + tx.tanggal + "\n" : "") +
     "🔖 <code>" + token + "</code>";
 }
 
@@ -300,6 +327,7 @@ function tombolTx_(token) {
 function catatDanKirim_(ctx, kunciTemplate, tanggal, tx) {
   var res = simpanBaris_(tanggal, tx.jenis, tx.dompet, tx.nominal, tx.kategori, tx.detail, ctx.chatId, ctx.username, ctx.user.Nama);
   var kunci = kunciTemplate || (normalizeJenis_(tx.jenis) === "Masuk" ? "simpanMasuk" : "simpanKeluar");
+  simpanSementara_("terakhir_" + ctx.chatId, res.token); // untuk "yang tadi ..." tanpa reply
   catatRiwayat_(ctx.chatId, "Meri", "mencatat " + tx.jenis + " Rp " + rp_(tx.nominal) + " " + normalizeDompet_(tx.dompet) + " (" + tx.kategori + ", token " + res.token + ")");
   tampilkan_(ctx, pesanTersimpan_(pilih_(kunci), tx, res.token), tombolTx_(res.token));
 }
@@ -331,50 +359,55 @@ function catatPindahDompet_(ctx, p) {
 // STRUK
 // ==========================================
 
-function prosesFotoStruk_(ctx, photos) {
+// file: { id, mime } dari foto atau dokumen (gambar/PDF). caption: teks yang dikirim bersama file.
+function prosesFotoStruk_(ctx, file, caption) {
   var chatId = ctx.chatId;
   ketik_(chatId);
 
-  var imageBlob = getTelegramImageBlob_(photos[photos.length - 1].file_id);
-  if (!imageBlob) return sendMessage(chatId, "Fotonya gagal aku unduh nih, coba kirim ulang ya 🙏");
+  var blob = getTelegramImageBlob_(file.id);
+  if (!blob) return sendMessage(chatId, "Filenya gagal aku unduh nih, coba kirim ulang ya 🙏");
 
-  var struk = parseStrukWithGemini_(imageBlob);
+  var daftar = getDaftarDompetUser_(chatId);
+  var struk = parseStrukWithGemini_(blob, file.mime, caption, daftar);
   if (!struk || struk.error) {
     Logger.log("Struk gagal dibaca: " + (struk ? struk.error : "kosong"));
     return sendMessage(chatId, pilih_("strukGagal"));
   }
+  var tx = { jenis: struk.jenis, nominal: struk.nominal, kategori: struk.kategori, detail: struk.detail, tanggal: tanggalTransaksi_(struk.tanggal) };
+
+  // Dompet sudah disebut di caption ("pake BRI"): langsung catat, tidak perlu pilih.
+  if (struk.dompetDariCatatan) {
+    tx.dompet = struk.dompet;
+    return catatDanKirim_(ctx, "simpanStruk", tx.tanggal, tx);
+  }
+
+  // Tebakan dompet (dari metode bayar di struk) ditaruh paling depan.
+  if (struk.dompet) daftar = [struk.dompet].concat(daftar.filter(function (d) { return d !== struk.dompet; }));
+  tx.dompet = daftar;
+  tx.tebakan = struk.dompet;
 
   // Data struk disimpan di cache; tombol hanya membawa ID pendek (batas callback_data 64 byte).
   var sid = generateTokenTransaksi_();
-  simpanSementara_("struk_" + sid, { nominal: struk.nominal, kategori: struk.kategori, detail: struk.detail });
-
-  sendMessageWithKeyboard(chatId,
-    "🧾 Ketemu! <b>Rp " + rp_(struk.nominal) + "</b>\n" +
-    "🏷️ " + esc_(struk.kategori) + " — " + esc_(struk.detail) + "\n\n" +
-    "Ini uang keluar atau masuk?",
-    [
-      [
-        { text: "📤 Keluar", callback_data: "confirm_struk_Keluar_" + sid },
-        { text: "📥 Masuk", callback_data: "confirm_struk_Masuk_" + sid }
-      ],
-      [{ text: "❌ Batalkan", callback_data: "cancel_struk" }]
-    ]);
+  simpanSementara_("struk_" + sid, tx);
+  tampilkanStruk_(ctx, sid, tx.jenis);
 }
 
-// Langkah 1: user memilih jenis -> tampilkan pilihan dompet
-function tombolPilihDompetStruk_(ctx, jenis, sid) {
+// Konfirmasi struk: pilih dompet dalam satu langkah, plus tombol untuk membalik jenis (keluar/masuk).
+function tampilkanStruk_(ctx, sid, jenis) {
   var struk = ambilSementara_("struk_" + sid);
-  if (!struk) return sendMessage(ctx.chatId, "⚠️ Data struk ini sudah kedaluwarsa. Kirim ulang fotonya ya.");
+  if (!struk) return sendMessage(ctx.chatId, "Data struk ini sudah kedaluwarsa. Kirim ulang fotonya ya 🙏");
 
-  // Simpan daftar dompet yang ditampilkan, karena tombol hanya membawa nomor urutnya.
-  struk.dompet = getDaftarDompetUser_(ctx.chatId);
-  simpanSementara_("struk_" + sid, struk);
+  var kb = tombolDompetStruk_(sid, jenis, struk.dompet);
+  if (struk.tebakan) kb[0][0].text = "⭐ " + struk.tebakan;
+  var lawan = jenis === "Masuk" ? "Keluar" : "Masuk";
+  kb[kb.length - 1].unshift({ text: "🔄 Ini uang " + lawan.toLowerCase(), callback_data: "jenis_struk_" + sid + "_" + lawan });
 
   tampilkan_(ctx,
-    "🧾 <b>" + jenis + " Rp " + rp_(struk.nominal) + "</b>\n" +
-    "🏷️ " + esc_(struk.kategori) + " — " + esc_(struk.detail) + "\n\n" +
+    "🧾 Ketemu! " + esc_(struk.detail) + " • " + struk.tanggal + "\n" +
+    "<b>" + jenis + " Rp " + rp_(struk.nominal) + "</b> • " + esc_(struk.kategori) + "\n\n" +
+    (struk.tebakan ? "Kelihatannya pakai <b>" + esc_(struk.tebakan) + "</b> ya? " : "") +
     (jenis === "Masuk" ? "Masuk ke dompet mana?" : "Bayarnya pakai apa?"),
-    tombolDompetStruk_(sid, jenis, struk.dompet));
+    kb);
 }
 
 // Langkah 2: user memilih dompet -> simpan transaksi
@@ -387,9 +420,44 @@ function tombolSimpanStruk_(ctx, sid, jenis, idxDompet) {
   // Hapus dari cache supaya tombol yang ditekan dua kali tidak mencatat dua kali.
   CacheService.getScriptCache().remove("struk_" + sid);
 
-  catatDanKirim_(ctx, "simpanStruk", hariIni_(), {
-    jenis: jenis, nominal: struk.nominal, dompet: dompet, kategori: struk.kategori, detail: struk.detail
+  catatDanKirim_(ctx, "simpanStruk", struk.tanggal || hariIni_(), {
+    jenis: jenis, nominal: struk.nominal, dompet: dompet, kategori: struk.kategori, detail: struk.detail, tanggal: struk.tanggal
   });
+}
+
+// ==========================================
+// UBAH TRANSAKSI
+// ==========================================
+
+// Tulis field yang ada di `ubah` ke baris transaksi (Kolom D..H). Hasil: data baris setelah diubah.
+function perbaruiTransaksi_(tx, ubah) {
+  var d = tx.data.slice();
+  if (ubah.jenis) d[3] = normalizeJenis_(ubah.jenis) || d[3];
+  if (ubah.dompet) d[4] = normalizeDompet_(ubah.dompet);
+  if (ubah.nominal) d[5] = ubah.nominal;
+  if (ubah.kategori) d[6] = ubah.kategori;
+  if (ubah.detail) d[7] = ubah.detail;
+  tx.sheet.getRange(tx.rows[0], 4, 1, 5).setValues([d.slice(3, 8)]);
+  resetBaris_();
+  return d;
+}
+
+function dataKeTx_(d) {
+  return { jenis: d[3], nominal: d[5], dompet: d[4], kategori: d[6], detail: d[7] };
+}
+
+// Ubah lewat kalimat bebas: transaksi yang di-reply, atau transaksi terakhir yang dicatat.
+function ubahTransaksi_(ctx, ubah) {
+  var token = ctx.tokenBalasan || ambilSementara_("terakhir_" + ctx.chatId);
+  if (!token) return sendMessage(ctx.chatId, "Transaksi yang mana ya? Balas (reply) pesan transaksinya, lalu tulis perubahannya 🙏");
+
+  var tx = cariTransaksiMilik_(token, ctx.user, "mengubah");
+  if (typeof tx === "string") return sendMessage(ctx.chatId, tx);
+  if (tx.rows.length > 1) return sendMessage(ctx.chatId, "🔁 Pindah dompet nggak bisa diubah. Hapus lalu catat ulang ya.");
+
+  var d = perbaruiTransaksi_(tx, ubah);
+  catatRiwayat_(ctx.chatId, "Meri", "mengubah transaksi token " + token);
+  sendMessageWithKeyboard(ctx.chatId, pesanTersimpan_(pilih_("edit"), dataKeTx_(d), token), tombolTx_(token));
 }
 
 // ==========================================
@@ -426,10 +494,8 @@ function tombolSetDompet_(ctx, token, idx) {
   if (typeof tx === "string") return sendMessage(ctx.chatId, tx);
   if (tx.rows.length > 1) return sendMessage(ctx.chatId, "🔁 Dompet di pindah dompet nggak bisa diganti. Hapus lalu catat ulang ya.");
 
-  tx.sheet.getRange(tx.rows[0], 5).setValue(normalizeDompet_(dompet)); // Kolom E: Dompet
-  resetBaris_();
-  var d = tx.data;
-  tampilkan_(ctx, pesanTersimpan_(pilih_("edit"), { jenis: d[3], nominal: d[5], dompet: dompet, kategori: d[6], detail: d[7] }, token), tombolTx_(token));
+  var d = perbaruiTransaksi_(tx, { dompet: dompet });
+  tampilkan_(ctx, pesanTersimpan_(pilih_("edit"), dataKeTx_(d), token), tombolTx_(token));
 }
 
 // ==========================================
@@ -808,9 +874,7 @@ function handleEditTransaksi_(msgText, caller) {
     return "🔁 Pindah dompet tidak bisa di-edit, karena terdiri dari beberapa baris. Hapus lalu catat ulang ya:\n<code>/hapus " + esc_(parts[1]) + "</code>";
   }
 
-  // Kolom D..H (4..8): Jenis, Dompet, Nominal, Kategori, Detail
-  tx.sheet.getRange(tx.rows[0], 4, 1, 5).setValues([[jenisBaru, dompetBaru, nominalBaru, kategoriBaru, detailBaru]]);
-  resetBaris_();
+  perbaruiTransaksi_(tx, { jenis: jenisBaru, dompet: dompetBaru, nominal: nominalBaru, kategori: kategoriBaru, detail: detailBaru });
 
   return pesanTersimpan_(pilih_("edit"),
     { jenis: jenisBaru, nominal: nominalBaru, dompet: dompetBaru, kategori: kategoriBaru, detail: detailBaru },
