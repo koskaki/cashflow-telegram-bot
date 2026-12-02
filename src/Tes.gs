@@ -145,13 +145,13 @@ function tesBatch3() {
 
   // Rentang evaluasi. Rabu 2 Des 2026.
   var rabu = new Date(2026, 11, 2, 10);
-  var k = rentangEvaluasi_("kemarin", rabu);
+  var k = rentang_("kemarin", rabu);
   cek_("kemarin = 1 Des", k.awal.getDate() === 1 && k.akhir.getDate() === 1 && k.awal.getMonth() === 11);
-  var m = rentangEvaluasi_("minggulalu", rabu);
+  var m = rentang_("minggulalu", rabu);
   cek_("minggu lalu = Senin 23 Nov s/d Minggu 29 Nov", m.awal.getDate() === 23 && m.awal.getDay() === 1 && m.akhir.getDate() === 29);
-  var mingguSore = rentangEvaluasi_("minggulalu", new Date(2026, 11, 6, 20)); // hari Minggu
+  var mingguSore = rentang_("minggulalu", new Date(2026, 11, 6, 20)); // hari Minggu
   cek_("dari hari Minggu: minggu lalu = 23-29 Nov", mingguSore.awal.getDate() === 23 && mingguSore.akhir.getDate() === 29);
-  var b = rentangEvaluasi_("bulanlalu", new Date(2026, 0, 15));
+  var b = rentang_("bulanlalu", new Date(2026, 0, 15));
   cek_("bulan lalu dari Januari = Desember tahun lalu", b.awal.getFullYear() === 2025 && b.awal.getMonth() === 11 && b.akhir.getDate() === 31);
 
   cek_("isAdmin_ admin", isAdmin_({ Role: "Admin" }));
@@ -298,5 +298,104 @@ function tesBatch5() {
 
   var kb = tombolDompetStruk_("K7X2A", "Masuk", ["Jago", "Cash"]);
   cek_("callback struk tetap <= 64 byte", [].concat.apply([], kb).every(function (t) { return bytes_(t.callback_data) <= 64; }) && bytes_("jenis_struk_K7X2A_Keluar") <= 64);
+  selesai_();
+}
+
+// Batch 6: cari transaksi + pembanding (data palsu di memori, tidak perlu sheet).
+function tesBatch6() {
+  var rows = [
+    { tanggalRaw: "01/12/2026", jenis: "keluar", nominal: 25000, kategori: "Makan", detail: "Nasi padang" },
+    { tanggalRaw: "01/12/2026", jenis: "keluar", nominal: 22000, kategori: "Kopi", detail: "Kopi susu" },
+    { tanggalRaw: "30/11/2026", jenis: "keluar", nominal: 40000, kategori: "Makan", detail: "Bakso" },
+    { tanggalRaw: "01/12/2026", jenis: "keluar", nominal: 100000, kategori: KATEGORI_PINDAH, detail: "BCA → Cash", pindah: true }
+  ];
+  var rabu = new Date(2026, 11, 2, 10);
+  var kemarin = rentang_("kemarin", rabu);
+  cek_("total makan kemarin", hitungPeriode_(rows, "makan", kemarin).total === 25000);
+  cek_("kata dicocokkan ke detail juga", hitungPeriode_(rows, "bakso", rentang_("bulanlalu", rabu)).total === 40000);
+  cek_("huruf besar/kecil diabaikan", hitungPeriode_(rows, "KOPI", kemarin).total === 22000);
+  cek_("pindah dompet tidak ikut", hitungPeriode_(rows, "", kemarin).total === 47000);
+  cek_("pembanding kemarin = hari sebelumnya", hitungPeriode_(rows, "makan", periodeSebelumnya_(kemarin)).total === 40000);
+
+  cek_("minggu dimulai Senin", rentang_("mingguini", new Date(2026, 11, 3)).awal.getDay() === 1);
+  var mingguIni = rentang_("mingguini", rabu);
+  var sblmMinggu = periodeSebelumnya_(mingguIni);
+  cek_("minggu ini vs hari yang sama minggu lalu", sblmMinggu.awal.getDate() === 23 && sblmMinggu.akhir.getDate() === 25);
+  cek_("bulan ini vs tanggal yang sama bulan lalu", periodeSebelumnya_(rentang_("bulanini", new Date(2026, 11, 10))).akhir.getDate() === 10);
+  cek_("31 Maret vs akhir Februari", periodeSebelumnya_(rentang_("bulanini", new Date(2026, 2, 31))).akhir.getDate() === 28);
+  var sblmJan = periodeSebelumnya_(rentang_("bulanlalu", new Date(2026, 1, 5)));
+  cek_("Januari penuh vs Desember tahun lalu penuh", sblmJan.awal.getFullYear() === 2025 && sblmJan.akhir.getDate() === 31);
+  cek_("tanggal & bulan tertentu dikenali", rentang_("01-12-2026", rabu).satuan === "hari" && rentang_("11-2026", rabu).satuan === "bulan");
+  cek_("periode tidak dikenal = null", rentang_("tahunlalu", rabu) === null && rentang_("31-02-2026", rabu) === null && rentang_("13-2026", rabu) === null);
+
+  cek_("komentar naik + persen", komentarSelisih_(65000, 40000, "keluar").indexOf("Naik Rp 25.000 (+63%)") !== -1);
+  cek_("komentar turun", komentarSelisih_(30000, 40000, "keluar").indexOf("Turun Rp 10.000 (-25%)") !== -1);
+  cek_("komentar dari nol tanpa persen", komentarSelisih_(5000, 0, "keluar").indexOf("%") === -1);
+  cek_("callback cari <= 64 byte", bytes_("cari_ABCDE_minggulalu") <= 64);
+  selesai_();
+}
+
+// Batch 7: budget, Meri cerewet, peringatan (fungsi murni).
+function tesBatch7() {
+  cek_("80% memicu 'hampir'", statusBudget_(1200000, 1500000, 15, 31).level === "hampir");
+  cek_("lewat 100%", statusBudget_(1550000, 1500000, 20, 31).level === "lewat");
+  cek_("proyeksi laju", statusBudget_(600000, 1500000, 10, 31).proyeksi === 1860000 && statusBudget_(600000, 1500000, 10, 31).level === "laju");
+  cek_("awal bulan tidak langsung 'laju'", statusBudget_(300000, 1500000, 2, 31).level === null);
+  cek_("aman = tanpa peringatan", statusBudget_(300000, 1500000, 15, 31).level === null);
+
+  cek_("naik 20% & >= 20rb -> komentar", perluKomentar_(180000, 120000) === true);
+  cek_("naik besar tapi nominal kecil -> diam", perluKomentar_(15000, 5000) === false);
+  cek_("naik < 20% -> diam", perluKomentar_(110000, 100000) === false);
+  cek_("periode lalu kosong -> diam", perluKomentar_(200000, 0) === false);
+
+  cek_("level cerewet default normal", levelCerewet_({}) === "normal" && levelCerewet_({ Cerewet: "OFF" }) === "off" && levelCerewet_({ Cerewet: "ngawur" }) === "normal");
+  cek_("progress bar", barProgres_(0) === "░░░░░░░░░░" && barProgres_(0.5) === "█████░░░░░" && barProgres_(1.2) === "██████████");
+  cek_("sisa hari ke gajian", teksSisaHari_({ TglGajian: 25 }, new Date(2026, 11, 10)) === "masih 15 hari menuju gajian");
+  cek_("gajian sudah lewat -> bulan depan", teksSisaHari_({ TglGajian: 5 }, new Date(2026, 11, 10)) === "masih 26 hari menuju gajian");
+
+  var rows = [
+    { jenis: "masuk", nominal: 20000, dompet: "Gopay" },
+    { jenis: "keluar", nominal: 50000, dompet: "Gopay" }
+  ];
+  cek_("saldo jadi minus -> peringatan", /Gopay/.test(cekSaldoMinus_(rows, "Gopay", 50000) || ""));
+  cek_("sudah minus sebelumnya -> tidak diulang", cekSaldoMinus_(rows.concat([{ jenis: "keluar", nominal: 5000, dompet: "Gopay" }]), "Gopay", 5000) === null);
+  cek_("saldo masih positif -> diam", cekSaldoMinus_([{ jenis: "masuk", nominal: 100000, dompet: "Cash" }, { jenis: "keluar", nominal: 5000, dompet: "Cash" }], "Cash", 5000) === null);
+  selesai_();
+}
+
+// Batch 7: menulis budget & transaksi ChatID "TES" ke sheet asli, lalu dibersihkan.
+function tesBatch7Sheet() {
+  ensureSheets_(); // buat sheet Budget jika belum ada (tes ini bisa dijalankan sebelum ada pesan ke bot)
+  var props = PropertiesService.getScriptProperties();
+  var ctx = { chatId: "TES", user: { ChatID: "TES", Nama: "Penguji", Cerewet: "" } };
+  var tgl = hariIni_();
+  try {
+    simpanBaris_(tgl, "Masuk", "Cash", 1000000, "Saldo awal", "-", "TES", "", "Penguji"); // supaya saldo tidak minus
+    simpanBudget_("TES", "Kopi", 100000);
+    cek_("budget tersimpan", bacaBudget_("TES").length === 1 && bacaBudget_("TES")[0].limit === 100000);
+
+    var tx1 = { jenis: "Keluar", nominal: 85000, dompet: "Cash", kategori: "Kopi", detail: "Kopi susu" };
+    var t1 = simpanBaris_(tgl, "Keluar", "Cash", 85000, "Kopi", "Kopi susu", "TES", "", "Penguji").token;
+    var k1 = komentarSetelahSimpan_(ctx, tx1, t1) || [];
+    // Semua variasi kalimat menyebut sisa Rp 15.000 (persennya bisa "tinggal 15%" atau "terpakai 85%").
+    cek_("85% -> komentar budget hampir habis", k1.length === 1 && /Kopi/.test(k1[0].teks) && /Rp 15\.000/.test(k1[0].teks));
+
+    var tx2 = { jenis: "Keluar", nominal: 30000, dompet: "Cash", kategori: "Kopi", detail: "Kopi hitam" };
+    var t2 = simpanBaris_(tgl, "Keluar", "Cash", 30000, "Kopi", "Kopi hitam", "TES", "", "Penguji").token;
+    cek_("komentar kategori sama hanya sekali per hari", komentarSetelahSimpan_(ctx, tx2, t2) === null);
+
+    ctx.user.Cerewet = "off";
+    props.deleteProperty("komentar_TES");
+    var tx3 = { jenis: "Keluar", nominal: 1000, dompet: "Cash", kategori: "Kopi", detail: "-" };
+    var t3 = simpanBaris_(tgl, "Keluar", "Cash", 1000, "Kopi", "-", "TES", "", "Penguji").token;
+    cek_("cerewet off -> tanpa komentar", komentarSetelahSimpan_(ctx, tx3, t3) === null);
+
+    cek_("hapus budget", hapusBudget_("TES", "kopi") && bacaBudget_("TES").length === 0);
+  } finally {
+    hapusBarisTes_();
+    hapusBudget_("TES", "Kopi");
+    props.deleteProperty("komentar_TES");
+    CacheService.getScriptCache().remove("baru_TES");
+  }
   selesai_();
 }

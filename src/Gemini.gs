@@ -113,13 +113,14 @@ var SKEMA_TX_ = {
 var SKEMA_PESAN_ = {
   type: "OBJECT",
   properties: {
-    tipe: { type: "STRING", enum: ["transaksi", "transfer", "ubah", "chat"] },
+    tipe: { type: "STRING", enum: ["transaksi", "transfer", "ubah", "cari", "chat"] },
     transaksi: { type: "ARRAY", items: SKEMA_TX_ },
     transfer: {
       type: "OBJECT",
       properties: { nominal: { type: "NUMBER" }, dari: { type: "STRING" }, ke: { type: "STRING" }, biaya: { type: "NUMBER" } }
     },
     ubah: SKEMA_TX_,
+    cari: { type: "OBJECT", properties: { kata: { type: "STRING" }, periode: { type: "STRING" } } },
     pesan: { type: "STRING" }
   },
   required: ["tipe"]
@@ -129,6 +130,7 @@ var SKEMA_PESAN_ = {
 //   { tipe: "transaksi", transaksi: [{ jenis, nominal, dompet, kategori, detail, tanggal }, ...] }
 //   { tipe: "transfer", nominal, dari, ke, biaya }
 //   { tipe: "ubah", ubah: { field yang berubah saja } }
+//   { tipe: "cari", kata, periode }
 //   { tipe: "chat", pesan }
 // konteksBalasan: ringkasan transaksi yang di-reply user (boleh kosong).
 function prosesPesanDenganGemini_(userText, user, konteksBalasan) {
@@ -152,6 +154,10 @@ function prosesPesanDenganGemini_(userText, user, konteksBalasan) {
       "Kirim uang ke ORANG LAIN, bayar tagihan, atau top up game BUKAN transfer, melainkan transaksi Keluar.\n" +
       "- ubah: user ingin mengubah transaksi yang dibalasnya atau yang baru saja dicatat " +
       "('ubah jadi 30rb', 'yang tadi pakai BRI deh', 'kategorinya jajan'). Isi di 'ubah' HANYA field yang berubah.\n" +
+      "- cari: user bertanya berapa total/riwayat pengeluaran atau pemasukan untuk sesuatu " +
+      "('kemarin habis makan berapa?', 'bulan ini jajan kopi berapa kali?', 'gaji bulan lalu masuk berapa'). " +
+      "kata = SATU kata kunci kategori/barang dalam bentuk dasar (mis. 'makan', 'kopi', 'gaji'); " +
+      "periode salah satu: hariini, kemarin, mingguini, minggulalu, bulanini, bulanlalu, dd-MM-yyyy, atau MM-yyyy (default bulanini).\n" +
       "- chat: selain itu (curhat, tanya tips, sapaan), atau info kurang jelas (mis. dompet asal/tujuan transfer tidak disebut). " +
       "Jawab di 'pesan', maksimal 4 kalimat, ramah seperti teman akrab.\n\n" +
       "Pesan User: \"" + userText + "\"";
@@ -202,6 +208,11 @@ function rapikanHasilAi_(r, namaUser) {
     if (r.ubah.kategori) u.kategori = r.ubah.kategori;
     if (r.ubah.detail) u.detail = r.ubah.detail;
     if (Object.keys(u).length) return { tipe: "ubah", ubah: u };
+  }
+
+  if (r.tipe === "cari" && r.cari && r.cari.kata) {
+    var periode = String(r.cari.periode || "").toLowerCase();
+    return { tipe: "cari", kata: String(r.cari.kata), periode: rentang_(periode, new Date()) ? periode : "bulanini" };
   }
 
   return { tipe: "chat", pesan: r.pesan || responTidakDikenali_(namaUser) };

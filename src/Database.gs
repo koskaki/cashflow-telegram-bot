@@ -37,6 +37,38 @@ function ensureSheets_() {
   if (!ss.getSheetByName(SHEET_USERS)) {
     ss.insertSheet(SHEET_USERS).appendRow(["Username", "ChatID", "Nama", "Role", "TanggalDitambahkan"]);
   }
+  if (!ss.getSheetByName(SHEET_BUDGET)) {
+    ss.insertSheet(SHEET_BUDGET).appendRow(["ChatID", "Kategori", "Limit", "Periode"]);
+  }
+}
+
+// ==========================================
+// BUDGET PER KATEGORI (sheet "Budget")
+// ==========================================
+
+// Budget milik user: [{ row (1-indexed), kategori, limit }]. Periode saat ini selalu bulanan.
+function bacaBudget_(chatId) {
+  var sheet = getSpreadsheet_().getSheetByName(SHEET_BUDGET);
+  if (!sheet) return [];
+  return sheet.getDataRange().getValues().map(function (r, i) {
+    // "'" di depan = penanda teks Sheets (dipakai saat menulis Chat ID); abaikan jika ikut terbaca.
+    return { row: i + 1, chatId: String(r[0]).replace(/^'/, "").trim(), kategori: String(r[1] || "").trim(), limit: Number(r[2]) || 0 };
+  }).filter(function (b, i) { return i > 0 && b.chatId === String(chatId) && b.kategori && b.limit > 0; });
+}
+
+// Tambah atau perbarui budget kategori (nama kategori tidak membedakan huruf besar/kecil).
+function simpanBudget_(chatId, kategori, limit) {
+  var sheet = getSpreadsheet_().getSheetByName(SHEET_BUDGET);
+  var ada = bacaBudget_(chatId).filter(function (b) { return b.kategori.toLowerCase() === kategori.toLowerCase(); })[0];
+  if (ada) sheet.getRange(ada.row, 2, 1, 2).setValues([[kategori, limit]]);
+  else sheet.appendRow(["'" + chatId, kategori, limit, "bulanan"]);
+}
+
+// Hasil: true jika ada yang dihapus.
+function hapusBudget_(chatId, kategori) {
+  var ada = bacaBudget_(chatId).filter(function (b) { return b.kategori.toLowerCase() === kategori.toLowerCase(); })[0];
+  if (ada) getSpreadsheet_().getSheetByName(SHEET_BUDGET).deleteRow(ada.row);
+  return !!ada;
 }
 
 // Kategori untuk perpindahan uang antar dompet sendiri (transfer, tarik/setor tunai, top up).
@@ -222,7 +254,8 @@ function resolveUser_(chatId, username, nama) {
         ChatID: String(chatId),
         Nama: rows[i][2] || nama,
         Role: (rows[i][3] || "user").toLowerCase(),
-        TglGajian: rows[i][5] || "" // Kolom F (opsional), diatur lewat /gajian
+        TglGajian: rows[i][5] || "", // Kolom F (opsional), diatur lewat /gajian
+        Cerewet: rows[i][6] || ""    // Kolom G (opsional), diatur lewat /cerewet
       };
     }
   }
@@ -327,48 +360,16 @@ function getUserByUsername_(username) {
 // Periode: "kemarin", "minggulalu", "bulanlalu"
 // ==========================================
 
-// Rentang tanggal (awal & akhir, jam 00:00) + label untuk periode evaluasi.
-function rentangEvaluasi_(periode, now) {
-  var y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
-  var fmt = function (t) { return Utilities.formatDate(t, "GMT+7", "dd/MM/yyyy"); };
-
-  if (periode === "kemarin") {
-    var kemarin = new Date(y, m, d - 1);
-    return { awal: kemarin, akhir: kemarin, label: "Kemarin (" + fmt(kemarin) + ")" };
-  }
-  if (periode === "minggulalu") {
-    var keSenin = (now.getDay() + 6) % 7; // jarak hari ini ke Senin (Minggu = 6)
-    var awal = new Date(y, m, d - keSenin - 7);
-    var akhir = new Date(y, m, d - keSenin - 1);
-    return { awal: awal, akhir: akhir, label: "Minggu Lalu (" + fmt(awal) + " s/d " + fmt(akhir) + ")" };
-  }
-  // Default: bulan lalu
-  var awalBulan = new Date(y, m - 1, 1);
-  return {
-    awal: awalBulan,
-    akhir: new Date(y, m, 0),
-    label: "Bulan Lalu (" + pad2_(awalBulan.getMonth() + 1) + "-" + awalBulan.getFullYear() + ")"
-  };
-}
-
 function getRekapPeriodeEvaluasi_(chatId, periode) {
-  var rentang = rentangEvaluasi_(periode, new Date());
-  var totalMasuk = 0;
-  var totalKeluar = 0;
+  var rentang = rentang_(periode, new Date());
+  var h = hitungPeriode_(getDashboardRows_().filter(function (r) { return String(r.chatId) === String(chatId); }), "", rentang);
+  var totalMasuk = h.masuk;
+  var totalKeluar = h.keluar;
   var kategoriKeluar = {};
-
-  getDashboardRows_().forEach(function (r) {
-    if (String(r.chatId) !== String(chatId) || r.pindah) return;
-    var tgl = new Date(Number(r.tahun), Number(r.bulan) - 1, Number(r.hari));
-    if (tgl < rentang.awal || tgl > rentang.akhir) return;
-
-    if (r.jenis === "masuk") {
-      totalMasuk += r.nominal;
-    } else {
-      totalKeluar += r.nominal;
-      var kat = r.kategori || "Lain-lain";
-      kategoriKeluar[kat] = (kategoriKeluar[kat] || 0) + r.nominal;
-    }
+  h.list.forEach(function (r) {
+    if (r.jenis !== "keluar") return;
+    var kat = r.kategori || "Lain-lain";
+    kategoriKeluar[kat] = (kategoriKeluar[kat] || 0) + r.nominal;
   });
 
   var labelPeriode = rentang.label;

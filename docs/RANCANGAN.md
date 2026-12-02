@@ -353,69 +353,85 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 6 — Cari Transaksi + Pembanding 🟡
+### Batch 6 — Cari Transaksi + Pembanding 🟡 (sudah dikerjakan)
 
 **Tujuan:** user bisa bertanya "kemarin habis makan berapa?" dan mendapat total beserta pembandingnya.
 
-**Isi:** Lampiran E-1. Fungsi inti `hitungPeriode_(rows, kata, periode)` dan `periodeSebelumnya_(periode)` dibuat di sini dan dipakai ulang oleh batch 7–8.
+**Isi (sudah dikerjakan):** Lampiran E-1.
+- `/cari <kata> [periode]`. Kata boleh lebih dari satu kata (`/cari nasi padang kemarin`); tanpa periode = bulan ini.
+- AI tipe `cari` (`{ kata, periode }`) untuk pertanyaan bebas; periode yang tidak dikenal jadi bulan ini. Perhitungannya memakai fungsi yang sama dengan `/cari`.
+- Hasil: daftar transaksi (maks 15, sisanya diringkas), total pengeluaran (atau pemasukan jika yang dicari pemasukan), pembanding periode sebelumnya, dan 📈/📉 + persen.
+- Tombol `Minggu ini` / `Bulan ini` / `Bulan lalu` mengganti periode di pesan yang sama (kata kunci disimpan di cache, tombol membawa ID pendek).
+- Tombol `🔍 Cari` di menu utama, perintah `/cari` di daftar perintah, dan contoh di panduan.
+- **Fungsi inti untuk Batch 7–8** (di `Report.gs`):
+  - `rentang_(periode, now)`: hariini, kemarin, mingguini, minggulalu, bulanini, bulanlalu, DD-MM-YYYY, MM-YYYY. Menggantikan `rentangEvaluasi_`.
+  - `periodeSebelumnya_(rentang)`: hari → hari sebelumnya; minggu → mundur 7 hari; bulan → bulan lalu s/d tanggal yang sama (31 Maret → 28 Februari).
+  - `hitungPeriode_(rows, kata, rentang)`: tanpa pindah dompet; kata dicocokkan ke kategori + detail.
+  - `getRekapPeriodeEvaluasi_` sekarang memakai `rentang_` + `hitungPeriode_`.
 
-**File:** `Report.gs`, `Main.gs`, `Gemini.gs` (tipe `cari`)
+**File:** `Report.gs`, `Database.gs`, `Main.gs`, `Gemini.gs` (tipe `cari`), `TelegramAPI.gs` (menu, perintah, panduan), `Meri.gs`, `Tes.gs`.
 
-**Tes otomatis `tesBatch6()`** (data palsu di memori, tidak perlu sheet)
-```js
-var rows = [
-  {tanggalRaw:"30/11/2026", jenis:"keluar", nominal:25000, kategori:"Makan", detail:"Nasi padang"},
-  {tanggalRaw:"30/11/2026", jenis:"keluar", nominal:22000, kategori:"Kopi",  detail:"Kopi susu"},
-  {tanggalRaw:"29/11/2026", jenis:"keluar", nominal:40000, kategori:"Makan", detail:"Bakso"}
-];
-var hasil = hitungPeriode_(rows, "makan", rentang_("kemarin", new Date(2026, 11, 1)));
-cek_("total makan kemarin", hasil.total === 25000);
-cek_("cocok ke detail juga", hitungPeriode_(rows, "bakso", rentang_("bulanini", new Date(2026, 10, 30))).total === 40000);
-cek_("pembanding hari sebelumnya", hitungPeriode_(rows, "makan", periodeSebelumnya_(rentang_("kemarin", new Date(2026, 11, 1)))).total === 40000);
-cek_("bulan ini vs rentang sama bulan lalu",
-     periodeSebelumnya_(rentang_("bulanini", new Date(2026, 11, 10))).akhir.getDate() === 10);
-cek_("minggu dimulai Senin", rentang_("mingguini", new Date(2026, 11, 3)).awal.getDay() === 1);
-```
+**Tes otomatis**
+- `tesBatch6()`: total per kata kunci, cocok ke detail, huruf besar/kecil, pindah dompet tidak ikut, pembanding hari/minggu/bulan (termasuk 31 Maret dan pergantian tahun), periode tertentu, periode tidak valid, komentar naik/turun, panjang callback.
+- Simulasi di Node: `/cari` dengan berbagai periode, data user lain & pindah dompet tidak ikut, tombol ganti periode, pemasukan, tanpa hasil, tanpa kata kunci, AI tipe `cari`, tombol kedaluwarsa, tombol 🔍 Cari.
+- Regresi: rekap evaluasi lama vs baru identik di 12 kombinasi tanggal/periode (termasuk hari Minggu dan awal tahun); isi sheet skenario lama sama.
 
 **Tes manual**
 - [ ] `/cari makan kemarin`, `/cari kopi mingguini`, `/cari bensin 11-2026`, dan `/cari makan 01-11-2026` → total dan pembanding benar (cocokkan dengan filter manual di sheet).
 - [ ] Ketik "kemarin habis makan berapa?" → hasilnya sama dengan `/cari makan kemarin`.
-- [ ] Tombol `[Minggu ini] [Bulan ini]` di hasil pencarian → periode berganti di pesan yang sama.
+- [ ] Tombol `[Minggu ini] [Bulan ini] [Bulan lalu]` di hasil pencarian → periode berganti di pesan yang sama.
 - [ ] Kata kunci yang tidak ada → Meri menjawab ramah.
+- [ ] Menu → 🔍 Cari → muncul contoh pemakaian.
 
 **Selesai jika:** `tesBatch6()` lolos dan angka manual cocok dengan sheet.
 
 ---
 
-### Batch 7 — Budget + Meri Cerewet + Peringatan 🟢
+### Batch 7 — Budget + Meri Cerewet + Peringatan 🟢 (sudah dikerjakan)
 
 **Tujuan:** Meri memperingatkan sebelum dan sesudah overbudget, dan berkomentar saat pengeluaran naik, walaupun budget tidak diatur.
 
-**Isi:** Lampiran E-2 (budget), E-3 (pembanding otomatis dan `/cerewet`), E-4 (saldo minus, transaksi tidak biasa, kemungkinan dobel).
+**Isi (sudah dikerjakan):** Lampiran E-2, E-3, E-4.
+- **Sheet `Budget`** (dibuat otomatis): `ChatID | Kategori | Limit | Periode` (bulanan).
+  - `/budget` → daftar + progress bar (⚠️ jika lewat) + sisa hari. Juga lewat tombol 💰 Budget di menu.
+  - `/budget kopi 300rb`, `/budget makan siang 1,5jt` → atur/perbarui (nama kategori tidak membedakan huruf besar/kecil).
+  - `/budget hapus kopi`.
+  - Tombol per kategori di daftar budget: `✏️ Kopi` (mengirim `/budget Kopi 250000` siap disalin & diubah) dan `🗑️ Kopi` (hapus, daftar diperbarui di pesan yang sama). Nama kategori disimpan di cache; tombol membawa nomor urut.
+  - Mengganti nama kategori: hapus lalu buat baru.
+  - Pemakaian budget dihitung dengan `hitungPeriode_` bulan ini: kategori **atau** detail transaksi mengandung nama budget.
+- **Komentar setelah transaksi** (`komentarSetelahSimpan_` di `Meri.gs`, dikirim sebagai pesan terpisah setelah konfirmasi):
+  1. Budget: `hampir` (≥ 80%, plus sisa hari menuju gajian/akhir bulan), `lewat` (≥ 100%), "sudah overbudget **dari kemarin**" (lewat lagi di hari berikutnya), `laju` (sejak tgl 7, ≥ 40%, proyeksi akhir bulan melewati budget).
+  2. Transaksi tidak biasa: > 3× rata-rata kategori (minimal 3 transaksi sebelumnya).
+  3. Kenaikan bulan ini / minggu ini vs periode yang sama sebelumnya (≥ 20% **dan** ≥ Rp 20.000).
+  4. Mode bawel: frekuensi ("kopi ke-5 minggu ini") dan pujian saat lebih hemat; teks ditulis ulang Gemini (fallback ke template).
+  - Maksimal **1 komentar per kategori per hari**. Penanda disimpan di Script Properties (`komentar_<chatId>`), karena cache maksimal 6 jam.
+- **Peringatan data (selalu aktif, juga di mode off):**
+  - Kemungkinan dobel: jenis, nominal, dompet, dan kategori sama dalam 10 menit → tombol `🗑️ Hapus yang baru`.
+  - Saldo dompet jadi minus: hanya saat transaksi itu membuat saldo melewati nol (tidak diulang tiap transaksi). Berlaku juga untuk pindah dompet.
+- **`/cerewet off | normal | bawel`** disimpan di kolom G sheet `Users` (header dibuat otomatis). Tanpa argumen: tampilkan mode sekarang.
+- **Pesan sambutan untuk user baru** (`kirimSambutan_`): cara pakai singkat + tombol `❓ Panduan lengkap` dan `🏠 Menu`. Dikirim saat pendaftaran disetujui, saat ditambahkan lewat `/tambahuser`, dan saat superadmin pertama terdaftar.
+- Panduan (`/panduan`, judul baru "📖 Panduan Meri") ditambah bagian budget, cerewet, dan perintah lain. Daftar perintah ditambah `/budget`, `/cerewet`, `/panduan`.
 
-**File:** `Meri.gs`, `Database.gs` (sheet `Budget`, kolom `Cerewet`), `Main.gs`
+**File:** `Meri.gs`, `Database.gs` (sheet `Budget`, kolom `Cerewet`), `Config.gs` (`SHEET_BUDGET`), `Main.gs`, `TelegramAPI.gs`, `Tes.gs`.
 
-**Tes otomatis `tesBatch7()`**
-```js
-cek_("80% memicu peringatan",   statusBudget_(1200000, 1500000, 15, 31).level === "hampir");
-cek_("lewat 100%",              statusBudget_(1550000, 1500000, 20, 31).level === "lewat");
-cek_("proyeksi laju",           statusBudget_(600000, 1500000, 10, 31).proyeksi === 1860000);
-cek_("naik 20% & >=20rb -> komentar", perluKomentar_(180000, 120000) === true);
-cek_("naik besar tapi nominal kecil -> diam", perluKomentar_(15000, 5000) === false);
-cek_("cerewet off -> diam", komentarSetelahSimpan_(tx, {Cerewet:"off"}) === null);
-cek_("maks 1 komentar per kategori per hari", komentarKeduaHariIni_() === null);
-cek_("saldo minus terdeteksi", peringatanSaldo_({Gopay:-15000}, "Gopay") !== null);
-```
+**Tes otomatis**
+- `tesBatch7()`: status budget (hampir, lewat, laju, awal bulan, aman), ambang komentar, level cerewet, progress bar, sisa hari ke gajian, saldo minus (melewati nol / sudah minus / positif).
+- `tesBatch7Sheet()`: budget tersimpan, komentar 85%, sekali per hari, mode off, hapus budget (ChatID `TES`, dibersihkan di akhir).
+- Simulasi di Node lintas hari (21 skenario): atur/ubah/hapus budget, laju → hampir → lewat → "dari kemarin", progress bar, tidak biasa, naik bulan, mode off, dobel + tombol hapus, saldo minus (sekali), pindah dompet minus, bawel via Gemini, tombol 💰 Budget.
+- Regresi: isi sheet skenario lama sama; sambutan terkirim ke user yang disetujui.
 
 **Tes manual**
 - [ ] `/budget kopi 300rb` → `/budget` menampilkan progress bar.
-- [ ] Catat kopi sampai melewati 80% → peringatan "tinggal 20%".
+- [ ] Di daftar budget, tombol ✏️ → perintah siap salin; tombol 🗑️ → budget hilang dari daftar.
+- [ ] Catat kopi sampai melewati 80% → peringatan "tinggal ...%".
 - [ ] Catat kopi sampai melewati 100% → "budget kopi jebol".
 - [ ] Besoknya catat kopi lagi → "sudah overbudget dari kemarin...".
-- [ ] Tanpa budget, kategori naik ≥20% dibanding bulan lalu → komentar pembanding muncul **sekali** dalam sehari.
-- [ ] `/cerewet off` → tidak ada komentar sama sekali.
+- [ ] Tanpa budget, kategori naik ≥ 20% dibanding bulan lalu → komentar pembanding muncul **sekali** dalam sehari.
+- [ ] `/cerewet off` → tidak ada komentar, tapi transaksi kembar tetap diperingatkan.
 - [ ] Catat pengeluaran dari dompet yang saldonya kurang → peringatan saldo minus.
-- [ ] Catat transaksi yang sama 2 kali dalam 10 menit → muncul tanya "dobel?".
+- [ ] Catat transaksi yang sama 2 kali dalam 10 menit → muncul tanya "dobel?" + tombol hapus.
+- [ ] Setujui user baru → user itu menerima pesan sambutan + tombol Panduan.
+- [ ] Jalankan ulang `pasangDaftarPerintah()` → `/budget`, `/cerewet`, `/panduan` muncul.
 
 **Selesai jika:** semua tes lolos, checklist tercentang, dan Meri tidak terasa spam setelah dipakai 3 hari.
 

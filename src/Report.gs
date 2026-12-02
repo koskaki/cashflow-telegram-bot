@@ -338,3 +338,153 @@ function handleLaporanKhusus_(msgText, caller, isDetail) {
 
   return header + body + footer;
 }
+
+// ==========================================
+// RENTANG PERIODE (dipakai evaluasi, cari, dan nanti budget)
+// ==========================================
+
+// Rentang tanggal (awal & akhir, jam 00:00) + label. `satuan` (hari/minggu/bulan) dipakai untuk mencari periode sebelumnya.
+// periode: hariini, kemarin, mingguini, minggulalu, bulanini, bulanlalu, DD-MM-YYYY, MM-YYYY. Tidak dikenal -> null.
+function rentang_(periode, now) {
+  var p = String(periode || "").toLowerCase();
+  var y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  var keSenin = (now.getDay() + 6) % 7; // jarak hari ini ke Senin (Minggu = 6)
+  var fmt = function (t) { return Utilities.formatDate(t, "GMT+7", "dd/MM/yyyy"); };
+  var hari = function (t, label) { return { awal: t, akhir: t, satuan: "hari", label: label + " (" + fmt(t) + ")" }; };
+  var minggu = function (awal, akhir, label) { return { awal: awal, akhir: akhir, satuan: "minggu", label: label + " (" + fmt(awal) + " s/d " + fmt(akhir) + ")" }; };
+  var bulan = function (th, bl, label) {
+    var awal = new Date(th, bl, 1);
+    return { awal: awal, akhir: new Date(th, bl + 1, 0), satuan: "bulan", label: label + " (" + pad2_(awal.getMonth() + 1) + "-" + awal.getFullYear() + ")" };
+  };
+
+  if (p === "hariini") return hari(new Date(y, m, d), "Hari ini");
+  if (p === "kemarin") return hari(new Date(y, m, d - 1), "Kemarin");
+  if (p === "mingguini") return minggu(new Date(y, m, d - keSenin), new Date(y, m, d), "Minggu ini");
+  if (p === "minggulalu") return minggu(new Date(y, m, d - keSenin - 7), new Date(y, m, d - keSenin - 1), "Minggu Lalu");
+  if (p === "bulanini") {
+    return { awal: new Date(y, m, 1), akhir: new Date(y, m, d), satuan: "bulan", label: "Bulan ini (" + pad2_(m + 1) + "-" + y + ", s/d tgl " + d + ")" };
+  }
+  if (p === "bulanlalu") return bulan(y, m - 1, "Bulan Lalu");
+
+  var t = parseTanggalDDMMYYYY_(p);
+  if (t) {
+    var tgl = new Date(t.year, t.month - 1, t.day);
+    return tgl.getDate() === t.day && tgl.getMonth() === t.month - 1 ? hari(tgl, "Tanggal") : null;
+  }
+  var b = /^\d{1,2}-\d{4}$/.test(p) ? monthYearRange_(p) : null;
+  return b && b.mm >= 1 && b.mm <= 12 ? bulan(b.yyyy, b.mm - 1, "Bulan") : null;
+}
+
+// Periode sebelumnya dengan panjang yang sama:
+// hari -> hari sebelumnya; minggu -> mundur 7 hari; bulan -> bulan sebelumnya s/d tanggal yang sama
+// (jadi "bulan ini s/d tgl 10" dibanding "bulan lalu tgl 1-10", bukan sebulan penuh).
+function periodeSebelumnya_(r) {
+  var a = r.awal, z = r.akhir;
+  if (r.satuan === "hari") {
+    var k = new Date(a.getFullYear(), a.getMonth(), a.getDate() - 1);
+    return { awal: k, akhir: k, satuan: "hari", label: "hari sebelumnya" };
+  }
+  if (r.satuan === "minggu") {
+    return {
+      awal: new Date(a.getFullYear(), a.getMonth(), a.getDate() - 7),
+      akhir: new Date(z.getFullYear(), z.getMonth(), z.getDate() - 7),
+      satuan: "minggu", label: "minggu sebelumnya"
+    };
+  }
+  var hariTerakhirBulanLalu = new Date(a.getFullYear(), a.getMonth(), 0).getDate();
+  var penuh = z.getDate() === new Date(z.getFullYear(), z.getMonth() + 1, 0).getDate();
+  return {
+    awal: new Date(a.getFullYear(), a.getMonth() - 1, 1),
+    akhir: new Date(a.getFullYear(), a.getMonth() - 1, Math.min(z.getDate(), hariTerakhirBulanLalu)),
+    satuan: "bulan", label: penuh ? "bulan sebelumnya" : "tanggal yang sama bulan lalu"
+  };
+}
+
+function tanggalBaris_(r) {
+  var p = r.tanggalRaw.split("/");
+  return new Date(Number(p[2]), Number(p[1]) - 1, Number(p[0]));
+}
+
+// Transaksi (tanpa pindah dompet) dalam rentang r yang kategori/detailnya mengandung `kata` (kosong = semua).
+// Hasil: { list, masuk, keluar, total } ; total = keluar jika ada, selain itu masuk.
+function hitungPeriode_(rows, kata, r) {
+  var k = String(kata || "").toLowerCase();
+  var hasil = { list: [], masuk: 0, keluar: 0 };
+  rows.forEach(function (x) {
+    if (x.pindah) return;
+    var t = tanggalBaris_(x);
+    if (t < r.awal || t > r.akhir) return;
+    if (k && (x.kategori + " " + x.detail).toLowerCase().indexOf(k) === -1) return;
+    hasil.list.push(x);
+    if (x.jenis === "masuk") hasil.masuk += x.nominal;
+    else hasil.keluar += x.nominal;
+  });
+  hasil.total = hasil.keluar || hasil.masuk;
+  return hasil;
+}
+
+// "📈 Naik Rp 25.000 (+62%)" / "📉 Turun ..." / "⚖️ Sama persis"
+function komentarSelisih_(kini, lalu, jenis) {
+  var s = kini - lalu;
+  if (!s) return "⚖️ Sama persis";
+  var persen = lalu ? " (" + (s > 0 ? "+" : "-") + Math.round(Math.abs(s) / lalu * 100) + "%)" : "";
+  var emoji = jenis === "keluar" ? (s > 0 ? " 😅" : " 👍") : "";
+  return (s > 0 ? "📈 Naik Rp " : "📉 Turun Rp ") + rp_(Math.abs(s)) + persen + emoji;
+}
+
+// ==========================================
+// CARI TRANSAKSI
+// ==========================================
+
+var TOMBOL_CARI_ = [["Minggu ini", "mingguini"], ["Bulan ini", "bulanini"], ["Bulan lalu", "bulanlalu"]];
+
+function teksCari_(kata, r, h, sblm) {
+  var teks = "🔍 \"" + esc_(kata) + "\" • " + r.label + "\n" + GARIS_ + "\n";
+  if (!h.list.length) teks += "Belum ada transaksi \"" + esc_(kata) + "\" di periode ini.\n";
+  h.list.slice(0, 15).forEach(function (x) {
+    var judul = x.detail && x.detail !== "-" ? x.detail : x.kategori;
+    teks += (x.jenis === "masuk" ? "🟢 " : "🔴 ") + esc_(judul) + " — Rp " + rp_(x.nominal) + " • " + esc_(x.dompet) + " • " + x.tanggalRaw.substring(0, 5) + "\n";
+  });
+  if (h.list.length > 15) teks += "… dan " + (h.list.length - 15) + " transaksi lainnya\n";
+
+  var jenis = h.keluar || sblm.keluar ? "keluar" : "masuk";
+  teks += GARIS_ + "\n" +
+    "Total " + (jenis === "keluar" ? "pengeluaran" : "pemasukan") + ": <b>Rp " + rp_(h[jenis]) + "</b> (" + h.list.length + " transaksi)\n" +
+    (jenis === "keluar" && h.masuk ? "Ada juga pemasukan Rp " + rp_(h.masuk) + "\n" : "") +
+    "Dibanding " + sblm.label + ": Rp " + rp_(sblm[jenis]) + "\n" +
+    komentarSelisih_(h[jenis], sblm[jenis], jenis);
+  return teks;
+}
+
+// Cari transaksi milik user + pembanding periode sebelumnya. sid: ID pencarian yang sudah ada (saat ganti periode lewat tombol).
+function cariTransaksi_(ctx, kata, periode, sid) {
+  periode = String(periode || "bulanini").toLowerCase();
+  var r = rentang_(periode, new Date());
+  if (!r) return sendMessage(ctx.chatId, "Periodenya belum aku kenal. Pakai: hariini, kemarin, mingguini, minggulalu, bulanini, bulanlalu, 01-12-2026, atau 12-2026 ya.");
+
+  var rows = milik_(getDashboardRows_(), ctx.user, false);
+  var sebelum = periodeSebelumnya_(r);
+  var h = hitungPeriode_(rows, kata, r);
+  var sblm = hitungPeriode_(rows, kata, sebelum);
+  sblm.label = sebelum.label;
+
+  // Kata kunci disimpan di cache supaya tombol ganti periode cukup membawa ID pendek.
+  sid = sid || generateTokenTransaksi_();
+  simpanSementara_("cari_" + sid, kata);
+  var tombol = TOMBOL_CARI_.filter(function (t) { return t[1] !== periode; })
+    .map(function (t) { return { text: t[0], callback_data: "cari_" + sid + "_" + t[1] }; });
+
+  catatRiwayat_(ctx.chatId, "Meri", "menampilkan pencarian \"" + kata + "\" " + r.label + ": total Rp " + rp_(h.total));
+  tampilkan_(ctx, teksCari_(kata, r, h, sblm), [tombol]);
+}
+
+// "/cari makan siang kemarin" -> kata "makan siang", periode "kemarin". Tanpa periode = bulan ini.
+function perintahCari_(ctx, msgText) {
+  var kata = msgText.trim().split(/\s+/).slice(1);
+  var periode = "bulanini";
+  if (kata.length > 1 && rentang_(kata[kata.length - 1], new Date())) periode = kata.pop().toLowerCase();
+  if (!kata.length) {
+    return sendMessage(ctx.chatId, "Mau cari apa? Contoh:\n<code>/cari makan kemarin</code>\n<code>/cari kopi mingguini</code>\n<code>/cari bensin 11-2026</code>\n\nAtau tanya aja: <i>\"bulan ini habis jajan berapa?\"</i>");
+  }
+  cariTransaksi_(ctx, kata.join(" "), periode);
+}

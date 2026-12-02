@@ -121,11 +121,16 @@ function kirimMenu_(ctx) {
   var keyboard = [
     [{ text: "📊 Ringkasan", callback_data: "menu_ringkasan" }, { text: "📝 Detail", callback_data: "menu_detail" }],
     [{ text: "💡 Evaluasi Meri", callback_data: "menu_evaluasi" }, { text: "💼 Saldo & Total", callback_data: "btn_ringkasan_semua" }],
+    [{ text: "🔍 Cari", callback_data: "menu_cari" }, { text: "💰 Budget", callback_data: "menu_budget" }],
     [{ text: "📥 Unduh CSV", callback_data: "btn_ekspor_file" }, { text: "❓ Panduan", callback_data: "btn_cara_input" }]
   ];
   if (isAdmin_(ctx.user)) keyboard.push([{ text: "👥 Kelola Pengguna", callback_data: "btn_users_list" }]);
   tampilkan_(ctx, responSapaan_(ctx.user.Nama) + "\n\nMau lihat apa?", keyboard);
 }
+
+var TEKS_BANTUAN_CARI_ = "🔍 Mau cari apa? Ketik misalnya:\n" +
+  "<code>/cari makan kemarin</code>\n<code>/cari kopi mingguini</code>\n<code>/cari bensin 11-2026</code>\n\n" +
+  "Atau tanya aja: <i>\"bulan ini habis jajan berapa?\"</i>";
 
 // Submenu periode laporan/evaluasi.
 var SUBMENU_ = {
@@ -158,17 +163,20 @@ function pasangDaftarPerintah() {
     { command: "bulanini", description: "Ringkasan bulan ini" },
     { command: "detail", description: "Detail transaksi (mis. /detail bulanini)" },
     { command: "evaluasi", description: "Evaluasi Meri (kemarin / minggulalu / bulanlalu)" },
+    { command: "cari", description: "Cari transaksi + pembanding (mis. /cari makan kemarin)" },
     { command: "ekspor", description: "Unduh semua transaksi (CSV)" },
+    { command: "budget", description: "Lihat/atur budget (mis. /budget makan 1,5jt)" },
+    { command: "cerewet", description: "Atur komentar Meri: off / normal / bawel" },
     { command: "gajian", description: "Atur tanggal gajian (mis. /gajian 25)" },
     { command: "hapus", description: "Hapus transaksi (/hapus TOKEN)" },
     { command: "edit", description: "Ubah transaksi (/edit TOKEN ...)" },
-    { command: "cara_input", description: "Panduan cara mencatat" }
+    { command: "panduan", description: "Panduan cara pakai" }
   ] });
 }
 
 // Panduan input cepat
 function sendCaraInput(ctx) {
-  var msg = "💵 <b>CARA MENCATAT TRANSAKSI</b>\n\n" +
+  var msg = "📖 <b>PANDUAN MERI</b>\n\n" +
     "1️⃣ <b>Bahasa bebas:</b>\n" +
     "<i>\"tadi beli bensin 30rb cash\"</i>\n" +
     "<i>\"gajian 5jt masuk bca\"</i>\n\n" +
@@ -182,7 +190,14 @@ function sendCaraInput(ctx) {
     "<code>transfer 500rb bca ke gopay</code>\n" +
     "<code>tarik tunai 200rb bri</code>\n" +
     "<code>setor 300rb ke bca</code>\n" +
-    "<code>topup gopay 50rb dari bca admin 1000</code>";
+    "<code>topup gopay 50rb dari bca admin 1000</code>\n\n" +
+    "6️⃣ <b>Cari & bandingkan:</b>\n" +
+    "<code>/cari makan kemarin</code> atau tanya <i>\"bulan ini habis kopi berapa?\"</i>\n\n" +
+    "7️⃣ <b>Budget & komentar Meri:</b>\n" +
+    "<code>/budget makan 1,5jt</code> → aku ingatkan saat hampir habis/jebol\n" +
+    "<code>/budget</code> → lihat sisa budget\n" +
+    "<code>/cerewet off | normal | bawel</code> → atur seberapa sering aku berkomentar\n\n" +
+    "8️⃣ <b>Lainnya:</b> <code>/gajian 25</code>, <code>/ekspor</code>, /menu";
   tampilkan_(ctx, msg, ctx.messageId ? [TOMBOL_MENU_] : null);
 }
 

@@ -107,6 +107,15 @@ function prosesTombol_(ctx, data) {
 
   // Menu & laporan (mengedit pesan yang sama)
   if (data === "menu_utama") return kirimMenu_(ctx);
+  if (data === "menu_cari") return tampilkan_(ctx, TEKS_BANTUAN_CARI_, [TOMBOL_MENU_]);
+  if (data === "menu_budget") return kirimBudget_(ctx, "");
+  if (data.indexOf("bude_") === 0 || data.indexOf("budh_") === 0) return tombolBudget_(ctx, data.charAt(3), Number(id));
+  if (data.indexOf("cari_") === 0) {
+    var sidCari = data.split("_")[1];
+    var kata = ambilSementara_("cari_" + sidCari);
+    if (!kata) return sendMessage(chatId, "Pencarian ini sudah kedaluwarsa. Ketik /cari lagi ya 🙏");
+    return cariTransaksi_(ctx, kata, id, sidCari);
+  }
   if (SUBMENU_[data]) return kirimSubmenu_(ctx, data);
   if (RUTE_LAPORAN[data]) return kirimLaporan_(ctx, RUTE_LAPORAN[data], data);
   if (RUTE_EVALUASI[data]) return kirimEvaluasi_(ctx, RUTE_EVALUASI[data], data);
@@ -158,7 +167,7 @@ function prosesPesan_(ctx, message) {
     if (isBootstrapSuperAdmin_(chatId) && countUsers_() === 0) {
       addUserRow_(ctx.username, chatId, ctx.nama, "superadmin");
       ctx.user = resolveUser_(chatId, ctx.username, ctx.nama);
-      sendMessage(chatId, "✅ Kamu otomatis terdaftar sebagai <b>Superadmin</b> pertama.");
+      kirimSambutan_(chatId, ctx.nama, "superadmin");
     } else {
       var cmdInit = (message.text || "").trim().toLowerCase().split(" ")[0];
       if (cmdInit === "/daftar" || cmdInit === "/start") {
@@ -206,6 +215,10 @@ function prosesPesan_(ctx, message) {
     "/menu": function () { kirimMenu_(ctx); },
     "/cara_input": function () { sendCaraInput(ctx); },
     "/gajian": function () { sendMessage(chatId, aturGajian_(ctx, parts[1])); },
+    "/cari": function () { perintahCari_(ctx, msgText); },
+    "/budget": function () { perintahBudget_(ctx, msgText); },
+    "/cerewet": function () { sendMessage(chatId, aturCerewet_(ctx, parts[1])); },
+    "/panduan": function () { sendCaraInput(ctx); },
     "/daftar": function () { sendMessage(chatId, "Akunmu sudah aktif terdaftar sebagai <b>" + user.Role + "</b> kok. Siap dipakai!"); },
     "/ringkasan": function () { kirimLaporan_(ctx, [msgText, false]); },
     "/detail": function () { kirimLaporan_(ctx, [msgText, true]); },
@@ -257,6 +270,7 @@ function prosesPesan_(ctx, message) {
   var ai = prosesPesanDenganGemini_(msgText, user, konteks);
   if (ai.tipe === "transfer") return catatPindahDompet_(ctx, ai);
   if (ai.tipe === "ubah") return ubahTransaksi_(ctx, ai.ubah);
+  if (ai.tipe === "cari") return cariTransaksi_(ctx, ai.kata, ai.periode);
   if (ai.tipe === "transaksi") {
     return ai.transaksi.forEach(function (tx) { catatDanKirim_(ctx, null, tx.tanggal, tx); });
   }
@@ -330,6 +344,7 @@ function catatDanKirim_(ctx, kunciTemplate, tanggal, tx) {
   simpanSementara_("terakhir_" + ctx.chatId, res.token); // untuk "yang tadi ..." tanpa reply
   catatRiwayat_(ctx.chatId, "Meri", "mencatat " + tx.jenis + " Rp " + rp_(tx.nominal) + " " + normalizeDompet_(tx.dompet) + " (" + tx.kategori + ", token " + res.token + ")");
   tampilkan_(ctx, pesanTersimpan_(pilih_(kunci), tx, res.token), tombolTx_(res.token));
+  kirimKomentar_(ctx, tx, res.token);
 }
 
 // Simpan pindah dompet: Keluar dari asal + Masuk ke tujuan (+ biaya admin), semua dengan token yang sama.
@@ -353,6 +368,8 @@ function catatPindahDompet_(ctx, p) {
     (p.biaya > 0 ? "\nBiaya adminnya Rp " + rp_(p.biaya) + " aku catat sebagai pengeluaran." : "") + "\n\n" +
     "🔖 <code>" + token + "</code>";
   tampilkan_(ctx, pesan, [[{ text: "🗑️ Hapus", callback_data: "deltx_" + token }]]);
+  var minus = cekSaldoMinus_(milik_(getDashboardRows_(), ctx.user, false), dari, Number(p.nominal) + Number(p.biaya || 0));
+  if (minus) sendMessage(ctx.chatId, minus);
 }
 
 // ==========================================
@@ -618,7 +635,7 @@ function tombolSetujuiPendaftar_(ctx, role, targetChatId) {
     "• Nama: <b>" + esc_(pendaftar.nama) + "</b>\n" +
     "• Role: <b>" + role + "</b>\n" +
     "• Chat ID: <code>" + targetChatId + "</code>");
-  sendMessage(targetChatId, "🎉 <b>Selamat!</b> Akunmu telah disetujui sebagai <b>" + role + "</b>.\nSilakan ketik /menu untuk mulai.");
+  kirimSambutan_(targetChatId, pendaftar.nama, role);
 }
 
 function tombolTolakPendaftar_(ctx, targetChatId) {
@@ -697,7 +714,7 @@ function handleTambahUser_(msgText, caller) {
   ]);
 
   if (targetChatId) {
-    sendMessage(targetChatId, "🎉 <b>Selamat!</b> Akunmu telah disetujui sebagai <b>" + newRole + "</b>. Silakan ketik /menu untuk mulai.");
+    kirimSambutan_(targetChatId, dispName, newRole);
   }
   return "✅ Pengguna <b>" + esc_(dispName) + "</b> berhasil didaftarkan sebagai <b>" + newRole + "</b>.";
 }
