@@ -157,7 +157,7 @@ function generateLaporanMingguIni_(caller, isDetail, isGlobal) {
   });
 
   if (txRows.length === 0) {
-    return "📭 Belum ada data transaksi minggu ini (" + tglAwalStr + " s/d " + tglAkhirStr + ").";
+    return pilih_("kosong") + "\n<i>Minggu ini: " + tglAwalStr + " s/d " + tglAkhirStr + "</i>";
   }
 
   return formatOutputLaporan_("MINGGU INI (" + tglAwalStr + " - " + tglAkhirStr + ")", caller, txRows, isDetail, isGlobal);
@@ -168,7 +168,7 @@ function generateLaporanByTanggal_(caller, tglSlash, isDetail, isGlobal) {
   var rows = milik_(getDashboardRows_(), caller, isGlobal).filter(function (r) { return r.tanggalRaw === tglSlash; });
 
   if (rows.length === 0) {
-    return "📭 Belum ada data transaksi pada tanggal " + tglSlash + " (" + (isGlobal ? "Semua User" : esc_(caller.Nama)) + ").";
+    return pilih_("kosong") + "\n<i>Tanggal " + tglSlash + (isGlobal ? ", semua pengguna" : "") + "</i>";
   }
 
   return formatOutputLaporan_("HARIAN (" + tglSlash + ")", caller, rows, isDetail, isGlobal);
@@ -179,7 +179,7 @@ function generateLaporanByBulan_(caller, blnPad, isDetail, isGlobal) {
   var allRows = milik_(getDashboardRows_(), caller, isGlobal);
   var txRows = allRows.filter(function (r) { return r.bulanTahun === blnPad; });
   if (txRows.length === 0) {
-    return "📭 Belum ada data transaksi periode " + blnPad + " (" + (isGlobal ? "Semua User" : esc_(caller.Nama)) + ").";
+    return pilih_("kosong") + "\n<i>Bulan " + blnPad + (isGlobal ? ", semua pengguna" : "") + "</i>";
   }
 
   var msg = formatOutputLaporan_("BULANAN (" + blnPad + ")", caller, txRows, isDetail, isGlobal);
@@ -209,7 +209,7 @@ function generateLaporanByBulan_(caller, blnPad, isDetail, isGlobal) {
 function generateLaporanSemua_(caller, isDetail, isGlobal) {
   var rows = milik_(getDashboardRows_(), caller, isGlobal);
   if (rows.length === 0) {
-    return "📭 Belum ada catatan transaksi sama sekali.";
+    return "Belum ada catatan sama sekali nih 📭 Yuk mulai catat, misalnya <i>\"makan siang 25rb cash\"</i>.";
   }
   return formatOutputLaporan_("KESELURUHAN (TOTAL SEMUA)", caller, rows, isDetail, isGlobal);
 }
@@ -243,7 +243,9 @@ function formatOutputLaporan_(judulPeriode, caller, rows, isDetail, isGlobal) {
   footerSaldo += padRight_("TOTAL SALDO", 12) + ": Rp " + padLeft_(rp_(saldo.masuk - saldo.keluar), 13) + "\n";
   footerSaldo += "</pre>";
 
-  return header + body + footerPeriode + footerSaldo;
+  // Satu kalimat Meri di atas laporan pribadi (laporan global admin tidak perlu).
+  var pembuka = isGlobal ? "" : kalimatLaporan_(periode.masuk, periode.keluar);
+  return (pembuka ? pembuka + "\n\n" : "") + header + body + footerPeriode + footerSaldo;
 }
 
 // ==========================================
@@ -258,7 +260,7 @@ function handleLaporanKhusus_(msgText, caller, isDetail) {
   var cmdName = isDetail ? "/detailkhusus" : "/ringkasankhusus";
 
   if (parts.length < 2) {
-    return "⚠️ Format salah.\nContoh penggunaan:\n" +
+    return "Formatnya begini ya:\n" +
       "• <code>" + cmdName + " @username</code>\n" +
       "• <code>" + cmdName + " @username hariini</code>\n" +
       "• <code>" + cmdName + " @username bulanini</code>\n" +

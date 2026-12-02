@@ -261,36 +261,41 @@ Selain itu, ±60 skenario (perintah, tombol, struk, AI, 3 role, user tak terdaft
 
 ---
 
-### Batch 4 — Tampilan + Kepribadian Meri 🟠
+### Batch 4 — Tampilan + Kepribadian Meri 🟠 (sudah dikerjakan)
 
 **Tujuan:** bot lebih enak dipakai, dan setiap pesan terasa ditulis asisten pribadi, bukan sistem.
 
-**Isi**
-- Lampiran C: `editMessageText`, menu bertingkat, `setMyCommands`, tombol setelah simpan (`Edit`, `Hapus`, `Ganti Dompet`), pesan sukses ringkas.
-- Lampiran D.2: kepribadian Meri.
-  - `PERSONA_MERI` dipakai di semua prompt Gemini.
-  - Template pesan dengan 3–5 variasi per situasi.
-  - `sendChatAction: typing` menggantikan pesan "⏳ sedang menganalisis...".
-  - Sapaan sesuai waktu.
-  - `/gajian <tgl>`.
-  - Ingatan 5 pesan terakhir.
+**Isi (sudah dikerjakan)**
+- **Menu bertingkat** yang mengedit pesan yang sama (`tampilkan_` → `editMessageText`):
+  `🏠 Menu` → `📊 Ringkasan` / `📝 Detail` / `💡 Evaluasi Meri` → Hari ini / Minggu ini / Bulan ini (atau Kemarin / Minggu lalu / Bulan lalu) → hasil laporan dengan tombol `🔙 Kembali` dan `🏠 Menu`. Perintah teks (`/hariini`, dll.) tetap mengirim pesan baru.
+- **Tombol setelah simpan:** `✏️ Edit` (mengirim perintah `/edit` berisi data sekarang, tinggal disalin dan diubah), `💳 Ganti Dompet` (pilihan dompet muncul di pesan yang sama), `🗑️ Hapus` (pesan transaksi diganti konfirmasi hapus).
+- **Pesan sukses ringkas:** kalimat Meri + `Keluar Rp 25.000 • BCA` + kategori — detail + token.
+- **`Meri.gs` (baru):** `TEMPLATE_` (3–4 variasi per situasi: simpan, struk, pindah dompet, hapus, edit, error, sapaan, makasih, laporan kosong, tidak paham), `pilih_()`, sapaan sesuai waktu (pagi/siang/sore/malam), kalimat pembuka laporan (surplus/defisit).
+- **`personaMeri_()`** dipakai di prompt obrolan dan evaluasi: nama, hari & jam, tanggal gajian, dan riwayat percakapan.
+- **Ingatan percakapan:** 6 baris terakhir (±3 kali bolak-balik) per user di `CacheService`, berlaku 6 jam.
+- **`/gajian 25`** disimpan di kolom F sheet `Users` (header `TglGajian` dibuat otomatis). Tanpa angka: Meri menampilkan tanggal yang dipakai; jika belum diatur, ditebak dari pemasukan terbesar bulan lalu.
+- **Indikator "mengetik..."** (`sendChatAction`) menggantikan pesan "⏳ sedang menganalisis..." / "sedang membaca struk..." / "sedang menyiapkan...".
+- **Error ramah:** detail teknis hanya masuk Execution log; user melihat kalimat Meri.
+- **Pesan terlalu panjang** (> 4.000 karakter, mis. detail bulanan yang ramai) dipotong di batas baris dengan saran `/ekspor`. Sebelumnya pesan seperti ini gagal terkirim tanpa kabar.
+- **Daftar perintah Telegram:** jalankan `pasangDaftarPerintah()` sekali dari editor Apps Script.
 
-**File:** `Main.gs`, `TelegramAPI.gs`, `Gemini.gs`, `Meri.gs` (baru, kumpulan template), `Database.gs` (kolom `TglGajian`)
+**Dipindah ke Batch 5:** "yang tadi pakai BRI deh" (mengubah transaksi terakhir lewat kalimat bebas). Ini butuh tipe AI baru untuk mengedit, jadi digabung dengan "edit lewat balasan" di Batch 5. Ingatan percakapan yang dibutuhkannya sudah tersedia.
 
-**Tes otomatis `tesBatch4()`**
-```js
-cek_("template punya variasi", TEMPLATE_.simpan.length >= 3);
-cek_("sapaan pagi", sapaanWaktu_(new Date(2026, 0, 1, 7)).indexOf("pagi") !== -1);
-cek_("tidak ada pesan bergaya sistem tersisa", !/Berhasil Disimpan|Terjadi error|Format salah/.test(semuaTemplate_()));
-```
+**File:** `Meri.gs` (baru), `Main.gs`, `TelegramAPI.gs`, `Gemini.gs`, `Report.gs`, `Database.gs`, `Tes.gs`.
+
+**Tes otomatis**
+- `tesBatch4()`: variasi template, tidak ada pesan bergaya sistem, `pilih_`, sapaan pagi/malam, escape nama, kalimat laporan, tombol Kembali, potong pesan, callback ≤ 64 byte, format pesan tersimpan.
+- Simulasi di Node: navigasi menu (edit pesan yang sama), submenu, laporan + Kembali, evaluasi (mengetik + persona di prompt), Ganti Dompet (sheet berubah), Edit, Hapus berhasil/gagal, `/gajian` (tebakan & simpan), riwayat masuk prompt.
+- Regresi: ±60 skenario lama → isi sheet akhir sama persis; tidak ada `undefined`, `NaN`, `[object Object]`, atau pesan gaya sistem.
 
 **Tes manual**
-- [ ] `/menu` → navigasi Laporan → Bulan ini → 🔙 Kembali. Semuanya di **satu pesan yang sama**.
-- [ ] Ketik `/` → daftar perintah muncul.
+- [ ] Jalankan `pasangDaftarPerintah()` sekali, lalu ketik `/` → daftar perintah muncul.
+- [ ] `/menu` → Ringkasan → Bulan ini → 🔙 Kembali → 🏠 Menu. Semuanya di **satu pesan yang sama**.
 - [ ] Catat transaksi 3 kali → kalimat konfirmasinya tidak selalu sama.
-- [ ] Tombol 💳 Ganti Dompet → dompet berubah di sheet.
+- [ ] Tombol 💳 Ganti Dompet → dompet berubah di sheet dan di pesan.
+- [ ] Tombol ✏️ Edit → muncul perintah `/edit` siap disalin.
 - [ ] Minta evaluasi → muncul indikator "mengetik...", bukan pesan tunggu.
-- [ ] Ketik "yang tadi pakai BRI deh" setelah mencatat → transaksi terakhir pindah ke BRI.
+- [ ] `/gajian 25`, lalu ngobrol "kapan ya aku gajian?" → Meri tahu tanggal 25.
 - [ ] Minta 2–3 orang mencoba, lalu tanya: "terasa bot atau teman?"
 
 **Selesai jika:** checklist tercentang dan tidak ada lagi pesan berbahasa sistem.
@@ -308,7 +313,7 @@ cek_("tidak ada pesan bergaya sistem tersisa", !/Berhasil Disimpan|Terjadi error
   - Daftar dompet dan kategori user ikut dikirim ke AI.
   - Beberapa transaksi dalam satu pesan.
   - Tanggal relatif.
-  - Edit lewat balasan ("ubah jadi 30rb").
+  - Edit lewat balasan ("ubah jadi 30rb") dan lewat kalimat bebas yang merujuk transaksi terakhir ("yang tadi pakai BRI deh"; dipindah dari Batch 4).
 
 **File:** `Gemini.gs`, `Main.gs`
 
@@ -547,7 +552,7 @@ Target: ±2.500 baris menjadi ±1.200 baris dengan perilaku yang sama.
 | `Database.gs` | Baca/tulis sheet, user, `simpanBaris_`, rekap evaluasi |
 | `Report.gs` | Laporan ringkasan/detail/khusus |
 | `Tes.gs` | Tes otomatis per batch |
-| `Meri.gs` | (Batch 4) template pesan Meri dan komentar setelah transaksi |
+| `Meri.gs` | Template pesan Meri, sapaan, persona AI, ingatan percakapan, tanggal gajian (Batch 4); komentar setelah transaksi (Batch 7) |
 
 Rencana awal memecah lagi menjadi `Router.gs` dan `Telegram.gs`, tetapi tidak dilakukan: setiap file baru menambah langkah salin-tempel di Apps Script, dan memindah fungsi antar file berisiko meninggalkan fungsi ganda.
 
@@ -634,7 +639,7 @@ Prinsip utama: setiap pesan Meri harus terasa ditulis oleh teman yang paham keua
 
 - **Waktu.** Menyesuaikan sapaan dengan pagi, siang, atau malam. Tahu hari gajian, akhir bulan, dan akhir pekan. Contoh: "Udah tanggal 27, tahan dulu ya sampai gajian 💪"
 - **Tanggal gajian.** Diatur dengan `/gajian 25` (disimpan di sheet `Users`, kolom baru `TglGajian`). Jika belum diatur, Meri menebak dari tanggal pemasukan terbesar bulan lalu.
-- **Ingatan percakapan.** Simpan 5 pesan terakhir per user di `CacheService` (berlaku 6 jam). Dengan ini user bisa bilang "yang tadi pakai BRI deh" atau "jadi gimana, beli nggak?", dan Meri paham maksudnya.
+- **Ingatan percakapan.** Simpan 6 baris terakhir (±3 kali bolak-balik) per user di `CacheService` (berlaku 6 jam). Dengan ini user bisa bilang "yang tadi pakai BRI deh" atau "jadi gimana, beli nggak?", dan Meri paham maksudnya.
 - **Ingatan kebiasaan.** Meri tahu kategori favorit, dompet yang paling sering dipakai, dan rata-rata pengeluaran harian user. Data ini dihitung dari sheet, bukan dari ingatan AI. Contoh: "Kopi lagi? Ini yang ketiga minggu ini lho ☕"
 - **Tidak mengulang.** Teguran yang sama tidak diulang di hari yang sama (lihat E-3).
 

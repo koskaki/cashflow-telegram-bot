@@ -221,7 +221,8 @@ function resolveUser_(chatId, username, nama) {
         Username: rows[i][0],
         ChatID: String(chatId),
         Nama: rows[i][2] || nama,
-        Role: (rows[i][3] || "user").toLowerCase()
+        Role: (rows[i][3] || "user").toLowerCase(),
+        TglGajian: rows[i][5] || "" // Kolom F (opsional), diatur lewat /gajian
       };
     }
   }

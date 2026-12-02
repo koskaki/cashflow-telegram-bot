@@ -241,3 +241,30 @@ function tesPindahDompetSheet() {
   }
   selesai_();
 }
+
+// Batch 4: tampilan & kepribadian Meri (fungsi murni).
+function tesBatch4() {
+  cek_("setiap template punya >= 3 variasi", Object.keys(TEMPLATE_).every(function (k) { return TEMPLATE_[k].length >= 3; }));
+  var semua = Object.keys(TEMPLATE_).map(function (k) { return TEMPLATE_[k].join(" "); }).join(" ");
+  cek_("tidak ada pesan bergaya sistem", !/Berhasil Disimpan|Terjadi error|Format salah|Berhasil Dicatat/.test(semua));
+  cek_("pilih_ mengisi {kunci}", pilih_("pindah", { nominal: "Rp 1", dari: "A", ke: "B" }).indexOf("{") === -1);
+  cek_("sapaan pagi", sapaanWaktu_(new Date(2026, 0, 1, 7)) === "pagi");
+  cek_("sapaan malam (jam 2)", sapaanWaktu_(new Date(2026, 0, 1, 2)) === "malam");
+  cek_("nama depan di-escape", namaDepan_("<Budi> Santoso") === "&lt;Budi&gt;");
+  // Panggil sekali saja: kalimatnya dipilih acak, dua panggilan bisa memberi kalimat berbeda.
+  var defisit = kalimatLaporan_(100, 200);
+  cek_("kalimat laporan defisit", /defisit|Pengeluaran lebih besar/.test(defisit));
+  var surplus = kalimatLaporan_(200, 100);
+  cek_("kalimat laporan surplus", /surplus|pemasukan lebih besar/.test(surplus));
+  cek_("kalimat laporan kosong jika tidak ada mutasi", kalimatLaporan_(0, 0) === "");
+  cek_("tombol Kembali menuju submenu asal", tombolKembali_("btn_detail_bulanini")[0][0].callback_data === "menu_detail");
+  cek_("laporan tanpa submenu: hanya tombol Menu", tombolKembali_("btn_ringkasan_semua")[0][0].callback_data === "menu_utama");
+  cek_("pesan panjang dipotong < 4096", potong_(new Array(3000).join("baris\n")).length < 4096);
+  cek_("pesan pendek tidak diubah", potong_("halo") === "halo");
+
+  var tombol = [].concat.apply([], tombolTx_("ABCDE").concat(tombolPilihDompet_(new Array(25).join("x,").split(","), "gdset_ABCDE_")));
+  cek_("callback tombol transaksi <= 64 byte", tombol.every(function (t) { return bytes_(t.callback_data) <= 64; }));
+  var pesan = pesanTersimpan_("Oke", { jenis: "keluar", nominal: 25000, dompet: "bca", kategori: "Makan", detail: "-" }, "ABCDE");
+  cek_("pesan tersimpan ringkas", pesan.indexOf("<b>Keluar Rp 25.000</b> • BCA") !== -1 && pesan.indexOf(" — ") === -1);
+  selesai_();
+}

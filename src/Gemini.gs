@@ -72,13 +72,11 @@ function parseStrukWithGemini_(imageBlob) {
   }
 }
 
-// Teks bebas: hasilnya transaksi ({tipe:"transaksi", ...}) atau obrolan ({tipe:"chat", pesan}).
-function prosesPesanDenganGemini_(userText, namaUser) {
+// Teks bebas: hasilnya transaksi ({tipe:"transaksi", ...}), pindah dompet ({tipe:"transfer", ...}) atau obrolan ({tipe:"chat", pesan}).
+function prosesPesanDenganGemini_(userText, user) {
+  var namaUser = user && user.Nama;
   try {
-    var todayStr = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy");
-
-    var prompt = "Kamu adalah asisten keuangan pribadi yang ramah, santai, dan cerdas. Hari ini tanggal: " + todayStr + ".\n" +
-      "Nama user: " + (namaUser || "Kak") + ".\n\n" +
+    var prompt = personaMeri_(user) + "\n" +
       "Tugasmu menganalisis pesan:\n" +
       "1. JIKA PESAN BERISI PENCATATAN KEUANGAN (pemasukan/pengeluaran bahasa sehari-hari, misal: 'habis beli makan 25rb pake cash', 'tadi jajan boba 20k bri', 'gajian 5jt masuk jago'):\n" +
       "   Keluarkan HANYA JSON murni tanpa markdown, persis seperti ini:\n" +
@@ -89,7 +87,7 @@ function prosesPesanDenganGemini_(userText, namaUser) {
       "   {\"tipe\": \"transfer\", \"nominal\": 500000, \"dari\": \"BCA\", \"ke\": \"Gopay\", \"biaya\": 0}\n" +
       "   ('biaya' = biaya admin jika disebut, selain itu 0. Kirim uang ke ORANG LAIN, bayar tagihan, atau top up game BUKAN pindah dompet: catat sebagai transaksi Keluar. Jika dompet asal atau tujuan tidak jelas, jangan keluarkan JSON; tanyakan singkat).\n\n" +
       "3. JIKA PESAN BUKAN TRANSAKSI (curhat boros, tanya tips hemat, sapaan unik):\n" +
-      "   Jawab dengan singkat, ramah, dan suportif layaknya teman akrab.";
+      "   Jawab maksimal 4 kalimat, ramah dan suportif layaknya teman akrab.";
 
     var hasil = gemini_([{ text: prompt + "\n\nPesan User: \"" + userText + "\"" }], { temperature: 0.4 });
     if (hasil.error) return { tipe: "chat", pesan: responTidakDikenali_(namaUser) };
@@ -113,18 +111,18 @@ function prosesPesanDenganGemini_(userText, namaUser) {
 }
 
 // Evaluasi keuangan per periode. Hasil sudah aman untuk pesan HTML.
-function generateAnalisisKeuanganGemini_(dataRekap, namaUser) {
+function generateAnalisisKeuanganGemini_(dataRekap, user) {
+  var namaUser = user && user.Nama;
   try {
     if (dataRekap.pemasukan === 0 && dataRekap.pengeluaran === 0) {
-      return "Hai " + esc_(namaUser || "Kak") + "! Pada periode <b>" + dataRekap.label + "</b> belum ada catatan transaksi yang tercatat nih. Yuk tetap rajin catat ya!";
+      return "Periode <b>" + dataRekap.label + "</b> belum ada catatan sama sekali, " + namaDepan_(namaUser) + ". Yuk dicatat biar aku bisa bantu evaluasi 😊";
     }
 
     var ringkasanKat = dataRekap.topKategori.length > 0
       ? dataRekap.topKategori.map(function (k) { return "- " + k.nama + ": Rp " + Number(k.total).toLocaleString('id-ID'); }).join("\n")
       : "- Tidak ada kategori spesifik";
 
-    var prompt = "Kamu adalah Meri, asisten dan konsultan keuangan pribadi yang ramah, santai, dan solutif.\n" +
-      "Nama user: " + (namaUser || "Kak") + ".\n" +
+    var prompt = personaMeri_(user) + "\n" +
       "Data evaluasi keuangan periode " + dataRekap.label + ":\n" +
       "- Total Pemasukan: Rp " + Number(dataRekap.pemasukan).toLocaleString('id-ID') + "\n" +
       "- Total Pengeluaran: Rp " + Number(dataRekap.pengeluaran).toLocaleString('id-ID') + "\n" +
@@ -141,6 +139,7 @@ function generateAnalisisKeuanganGemini_(dataRekap, namaUser) {
     if (hasil.error) return "⚠️ Sedang ada kendala ke server AI. Meri coba lagi, sebentar ya!";
     return esc_(hasil.teks);
   } catch (err) {
-    return "❌ Haduh Terjadi error: " + esc_(err.message);
+    Logger.log("Evaluasi gagal: " + err.message);
+    return pilih_("error");
   }
 }

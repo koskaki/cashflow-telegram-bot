@@ -35,14 +35,24 @@ function teksPolos_(html) {
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
-// Kirim pesan HTML. Jika ada teks user yang merusak HTML, kirim ulang sebagai teks biasa supaya pesan tetap sampai.
-function kirimHtml_(payload) {
+// Batas pesan Telegram 4096 karakter. Laporan yang lebih panjang dipotong di batas baris.
+function potong_(teks) {
+  teks = String(teks);
+  if (teks.length <= 4000) return teks;
+  var potongan = teks.substring(0, 3800);
+  return potongan.substring(0, potongan.lastIndexOf("\n")) + "\n\n… <i>(terpotong karena terlalu panjang, unduh lengkapnya lewat /ekspor)</i>";
+}
+
+// Kirim/edit pesan HTML. Jika ada teks user yang merusak HTML, kirim ulang sebagai teks biasa supaya pesan tetap sampai.
+function kirimHtml_(payload, method) {
+  method = method || "sendMessage";
+  payload.text = potong_(payload.text);
   payload.parse_mode = "HTML";
-  var res = postTelegram_("sendMessage", payload);
+  var res = postTelegram_(method, payload);
   if (!res.ok && String(res.description).indexOf("can't parse entities") !== -1) {
     delete payload.parse_mode;
     payload.text = teksPolos_(payload.text);
-    res = postTelegram_("sendMessage", payload);
+    res = postTelegram_(method, payload);
   }
   return res;
 }
@@ -57,6 +67,23 @@ function sendMessageWithKeyboard(chatId, text, inlineKeyboard) {
   return kirimHtml_({ chat_id: chatId, text: text, reply_markup: { inline_keyboard: inlineKeyboard } });
 }
 
+// Tampilkan pesan: jika berasal dari tombol, ganti isi pesan tombol itu (chat tidak penuh); selain itu kirim pesan baru.
+function tampilkan_(ctx, text, keyboard) {
+  if (ctx.messageId) {
+    var payload = { chat_id: ctx.chatId, message_id: ctx.messageId, text: text };
+    if (keyboard) payload.reply_markup = { inline_keyboard: keyboard };
+    var res = kirimHtml_(payload, "editMessageText");
+    // "message is not modified" = isi sama persis, tidak perlu kirim ulang.
+    if (res.ok || String(res.description).indexOf("not modified") !== -1) return res;
+  }
+  return keyboard ? sendMessageWithKeyboard(ctx.chatId, text, keyboard) : sendMessage(ctx.chatId, text);
+}
+
+// Indikator "Meri sedang mengetik..." (atau "mengirim file..." untuk aksi upload_document).
+function ketik_(chatId, aksi) {
+  postTelegram_("sendChatAction", { chat_id: chatId, action: aksi || "typing" });
+}
+
 // Data sementara untuk tombol: callback_data Telegram maksimal 64 byte, jadi tombol hanya membawa ID pendek.
 // Cache berlaku maksimal 6 jam.
 function simpanSementara_(kunci, data) {
@@ -68,88 +95,95 @@ function ambilSementara_(kunci) {
   return v ? JSON.parse(v) : null;
 }
 
-// Tombol pilihan dompet untuk struk, 2 tombol per baris. Dompet dikirim sebagai nomor urut, bukan nama.
-function tombolDompetStruk_(sid, jenis, daftarDompet) {
+// Tombol pilihan dompet, 2 per baris. Callback = awalan + nomor urut dompet (bukan nama, supaya tetap pendek).
+function tombolPilihDompet_(daftarDompet, awalan) {
   var keyboard = [];
   daftarDompet.forEach(function (dmp, idx) {
-    var tombol = { text: "💳 " + dmp, callback_data: "save_struk_" + sid + "_" + jenis + "_" + idx };
+    var tombol = { text: "💳 " + dmp, callback_data: awalan + idx };
     if (idx % 2 === 0) keyboard.push([tombol]);
     else keyboard[keyboard.length - 1].push(tombol);
   });
-  keyboard.push([{ text: "❌ Batalkan", callback_data: "cancel_struk" }]);
   return keyboard;
 }
 
-// Fungsi Menu Utama
-function sendMenuUtama(chatId, user) {
-  var msg = "📱 <b>BOT CASHFLOW TELEGRAM</b>\n\n" +
-    "Pilih menu di bawah untuk laporan cepat:";
+function tombolDompetStruk_(sid, jenis, daftarDompet) {
+  return tombolPilihDompet_(daftarDompet, "save_struk_" + sid + "_" + jenis + "_")
+    .concat([[{ text: "❌ Batalkan", callback_data: "cancel_struk" }]]);
+}
 
-  // Di dalam function sendMenuUtama(chatId, user)
+// ==========================================
+// MENU BERTINGKAT (semua navigasi mengedit pesan yang sama)
+// ==========================================
+
+var TOMBOL_MENU_ = [{ text: "🏠 Menu", callback_data: "menu_utama" }];
+
+function kirimMenu_(ctx) {
   var keyboard = [
-    [
-      { text: "📊 Ringkasan Hari Ini", callback_data: "btn_ringkasan_hariini" },
-      { text: "📈 Ringkasan Minggu Ini", callback_data: "btn_ringkasan_mingguini" },
-      
-    ],
-    [
-      { text: "📅 Ringkasan Bulan Ini", callback_data: "btn_ringkasan_bulanini" }
-    ],
-    [
-      { text: "📝 Detail Hari Ini", callback_data: "btn_detail_hariini" },
-      { text: "📑 Detail Minggu Ini", callback_data: "btn_detail_mingguini" },
-      
-    ],
-    [
-      { text: "🗓️ Detail Bulan Ini", callback_data: "btn_detail_bulanini" }
-    ],
-    [
-      { text: "💡 Evaluasi Kemarin", callback_data: "btn_eval_kemarin" },
-      { text: "💡 Evaluasi Minggu Lalu", callback_data: "btn_eval_minggulalu" },
-    ],
-    [
-      { text: "💡 Evaluasi Bulan Lalu", callback_data: "btn_eval_bulanlalu" }
-    ],
-    [
-      { text: "💼 Total Akumulasi Semua", callback_data: "btn_ringkasan_semua" }
-    ],
-    [
-      { text: "📥 Unduh Laporan (Excel/CSV)", callback_data: "btn_ekspor_file" }
-    ],
-    [
-      { text: "💵 Panduan Input Cepat", callback_data: "btn_cara_input" }
-    ]
+    [{ text: "📊 Ringkasan", callback_data: "menu_ringkasan" }, { text: "📝 Detail", callback_data: "menu_detail" }],
+    [{ text: "💡 Evaluasi Meri", callback_data: "menu_evaluasi" }, { text: "💼 Saldo & Total", callback_data: "btn_ringkasan_semua" }],
+    [{ text: "📥 Unduh CSV", callback_data: "btn_ekspor_file" }, { text: "❓ Panduan", callback_data: "btn_cara_input" }]
   ];
+  if (isAdmin_(ctx.user)) keyboard.push([{ text: "👥 Kelola Pengguna", callback_data: "btn_users_list" }]);
+  tampilkan_(ctx, responSapaan_(ctx.user.Nama) + "\n\nMau lihat apa?", keyboard);
+}
 
-  if (isAdmin_(user)) {
-    keyboard.push([
-      { text: "👥 Daftar Pengguna Aktif", callback_data: "btn_users_list" }
-    ]);
+// Submenu periode laporan/evaluasi.
+var SUBMENU_ = {
+  menu_ringkasan: { judul: "📊 Ringkasan periode mana?", tombol: [["Hari ini", "btn_ringkasan_hariini"], ["Minggu ini", "btn_ringkasan_mingguini"], ["Bulan ini", "btn_ringkasan_bulanini"]] },
+  menu_detail: { judul: "📝 Detail periode mana?", tombol: [["Hari ini", "btn_detail_hariini"], ["Minggu ini", "btn_detail_mingguini"], ["Bulan ini", "btn_detail_bulanini"]] },
+  menu_evaluasi: { judul: "💡 Mau aku evaluasi periode mana?", tombol: [["Kemarin", "btn_eval_kemarin"], ["Minggu lalu", "btn_eval_minggulalu"], ["Bulan lalu", "btn_eval_bulanlalu"]] }
+};
+
+function kirimSubmenu_(ctx, kunci) {
+  var sub = SUBMENU_[kunci];
+  var baris = sub.tombol.map(function (t) { return { text: t[0], callback_data: t[1] }; });
+  tampilkan_(ctx, sub.judul, [baris, TOMBOL_MENU_]);
+}
+
+// Tombol navigasi di bawah hasil laporan: kembali ke submenu asalnya + ke menu utama.
+function tombolKembali_(dataTombol) {
+  for (var kunci in SUBMENU_) {
+    var ada = SUBMENU_[kunci].tombol.some(function (t) { return t[1] === dataTombol; });
+    if (ada) return [[{ text: "🔙 Kembali", callback_data: kunci }, TOMBOL_MENU_[0]]];
   }
+  return [TOMBOL_MENU_];
+}
 
-  sendMessageWithKeyboard(chatId, msg, keyboard);
+// Daftar perintah yang muncul saat user mengetik "/". Jalankan sekali dari editor Apps Script.
+function pasangDaftarPerintah() {
+  return postTelegram_("setMyCommands", { commands: [
+    { command: "menu", description: "Menu utama" },
+    { command: "hariini", description: "Ringkasan hari ini" },
+    { command: "mingguini", description: "Ringkasan minggu ini" },
+    { command: "bulanini", description: "Ringkasan bulan ini" },
+    { command: "detail", description: "Detail transaksi (mis. /detail bulanini)" },
+    { command: "evaluasi", description: "Evaluasi Meri (kemarin / minggulalu / bulanlalu)" },
+    { command: "ekspor", description: "Unduh semua transaksi (CSV)" },
+    { command: "gajian", description: "Atur tanggal gajian (mis. /gajian 25)" },
+    { command: "hapus", description: "Hapus transaksi (/hapus TOKEN)" },
+    { command: "edit", description: "Ubah transaksi (/edit TOKEN ...)" },
+    { command: "cara_input", description: "Panduan cara mencatat" }
+  ] });
 }
 
 // Panduan input cepat
-function sendCaraInput(chatId) {
+function sendCaraInput(ctx) {
   var msg = "💵 <b>CARA MENCATAT TRANSAKSI</b>\n\n" +
-    "1️⃣ <b>Format Cepat Sebaris:</b>\n" +
-    "<code>keluar 25000 BCA Makan Nasi padang</code>\n" +
-    "<code>masuk 1000000 Jago Gaji Bonus proyek</code>\n" +
-    "Sintaks: <code>&lt;jenis&gt; &lt;nominal&gt; &lt;dompet&gt; &lt;kategori&gt; &lt;keterangan&gt;</code>\n\n" +
-    "2️⃣ <b>Format Form Multiline:</b>\n" +
-    "<pre>\nJenis : Keluar\nDompet : Mandiri\nUang : 50000\nKategori : Belanja\nDetail : Pulsa\n</pre>\n\n" +
-    "3️⃣ <b>Bahasa Bebas / Gaul (AI):</b>\n" +
+    "1️⃣ <b>Bahasa bebas:</b>\n" +
     "<i>\"tadi beli bensin 30rb cash\"</i>\n" +
     "<i>\"gajian 5jt masuk bca\"</i>\n\n" +
-    "4️⃣ <b>Foto Struk / Nota:</b>\n" +
-    "Cukup kirim foto struk belanja, AI akan otomatis mendeteksi nominalnya.\n\n" +
-    "5️⃣ <b>Pindah Dompet (bukan pengeluaran):</b>\n" +
+    "2️⃣ <b>Foto struk / nota:</b> kirim fotonya, aku yang baca totalnya.\n\n" +
+    "3️⃣ <b>Cepat sebaris:</b>\n" +
+    "<code>keluar 25rb BCA Makan Nasi padang</code>\n" +
+    "<code>masuk 1jt Jago Gaji Bonus proyek</code>\n\n" +
+    "4️⃣ <b>Form:</b>\n" +
+    "<pre>\nJenis : Keluar\nDompet : Mandiri\nUang : 50000\nKategori : Belanja\nDetail : Pulsa\n</pre>\n\n" +
+    "5️⃣ <b>Pindah dompet (bukan pengeluaran):</b>\n" +
     "<code>transfer 500rb bca ke gopay</code>\n" +
     "<code>tarik tunai 200rb bri</code>\n" +
     "<code>setor 300rb ke bca</code>\n" +
     "<code>topup gopay 50rb dari bca admin 1000</code>";
-  sendMessage(chatId, msg);
+  tampilkan_(ctx, msg, ctx.messageId ? [TOMBOL_MENU_] : null);
 }
 
 // Mengambil seluruh Chat ID Superadmin dan Admin untuk penerima notifikasi pendaftaran
@@ -266,52 +300,6 @@ function getDaftarDompetUser_(chatId) {
     list = ["Cash", "BCA", "BRI", "Mandiri"];
   }
   return list;
-}
-
-// ==========================================
-// TONE OF VOICE & RESPON INTERAKTIF RAMAH (LOKAL)
-// ==========================================
-
-function pickRandom_(arr) {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
-
-function responSapaan_(namaUser) {
-  var nama = namaUser ? namaUser.split(" ")[0] : "kak";
-  var sapaan = [
-    "Halo " + nama + "! Ada transaksi baru yang mau dicatat hari ini? Ketik <code>/menu</code> ya kalau mau cek laporan.",
-    "Hai " + nama + "! Siap bantu catat keuanganmu. Cukup kirim foto struk atau ketik transaksimu langsung ya.",
-    "Halo! Ada pengeluaran atau pemasukan baru? Langsung kirim ke sini aja ya " + nama + " 😊",
-    "Sama-sama " + nama + "! Senang bisa bantu rapikan keuanganmu hari ini ✨"
-  ];
-  return pickRandom_(sapaan);
-}
-
-function responSalahFormat_(dataMentah) {
-  var saran = "Waduh, sepertinya format catatanmu belum pas nih 🤔\n\n";
-
-  if (dataMentah && dataMentah.indexOf(":") !== -1) {
-    saran += "Pastikan ada minimal <b>Jenis</b>, <b>Dompet</b>, dan <b>Nominal</b> ya.\n\n" +
-      "<i>Contoh yang benar:</i>\n" +
-      "<pre>\nJenis : Keluar\nDompet : BRI\nNominal : 50000\nKategori : Makan\nDetail : Bakso\n</pre>";
-  } else {
-    saran += "Kalau mau catat cepat sebaris, urutannya gini ya:\n" +
-      "<code>keluar 25000 BCA Makan Nasi padang</code>\n\n" +
-      "Atau kalau kamu habis belanja, langsung <b>foto struknya</b> aja biar aku yang hitung otomatis! 📸";
-  }
-
-  saran += "\n\nBingung opsi lainnya? Cukup ketik /menu ya!";
-  return saran;
-}
-
-function responTidakDikenali_(namaUser) {
-  var nama = namaUser ? namaUser.split(" ")[0] : "kak";
-  var pesan = [
-    "Hmm, aku belum paham maksudnya nih " + nama + " 😅\n\nLagi mau catat keuangan atau cek saldo? Tekan /menu aja yuk biar gampang pilihnya!",
-    "Hei " + nama + ", kamu lagi bingung ya? Tenang, langsung tekan /menu untuk lihat semua fitur laporan dan cara pakainya ya.",
-    "Aku belum bisa mengerti pesan itu nih. Kalau mau catat transaksi, tinggal kirim foto struk belanja atau buka panduan di /menu ya!"
-  ];
-  return pickRandom_(pesan);
 }
 
 // ==========================================
