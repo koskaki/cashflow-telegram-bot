@@ -564,7 +564,7 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 11 — Pengingat Harian + Streak Mencatat 🟡
+### Batch 11 — Pengingat Harian + Streak Mencatat 🟡 (sudah dikerjakan)
 
 **Tujuan:** user tidak lupa mencatat, dan termotivasi menjaga kebiasaan.
 
@@ -578,13 +578,20 @@ Target: minimal 10 dari 12 kasus benar.
 - **`/pengingat on|off`** (default on), disimpan di kolom H `Users` (header otomatis). Terpisah dari `/cerewet`.
 - Tanpa sheet baru; streak dihitung dari sheet `Transaksi`.
 
-**File:** `Meri.gs` (`hitungStreak_`, template, `tugasMalam`), `Konsultasi.gs` (`pasangPemicuHarian` memasang 2 pemicu), `Main.gs` (`/pengingat`, selamat streak setelah catat), `TelegramAPI.gs` (menu), `Tes.gs`.
+**Catatan implementasi**
+- `hitungStreak_` memakai tanggal transaksi; transaksi bertanggal mundur ("kemarin isi bensin") ikut mengisi hari itu.
+- "Catatan pertama hari ini" dihitung per token, jadi pindah dompet (beberapa baris, satu token) tetap dihitung satu catatan.
+- `teksPengingatMalam_` dipisah dari `tugasMalam` supaya bisa dites tanpa mengirim pesan. Pesan pengingat membawa tombol 🏠 Menu.
+- `pasangPemicuHarian()` memakai daftar `PEMICU_HARIAN_` (`kirimPengingat` jam 9, `tugasMalam` jam 21); dijalankan ulang tidak membuat pemicu ganda.
+- Semua variasi kalimat pengingat menyebut nama depan user.
+
+**File:** `Meri.gs` (`hitungStreak_`, `milestoneStreak_`, `selamatStreak_`, `teksPengingatMalam_`, `tugasMalam`, `aturPengingat_`, template), `Konsultasi.gs` (`pasangPemicuHarian`), `Main.gs` (`/pengingat`, ucapan streak setelah catat & pindah dompet), `Database.gs` (kolom `Pengingat`), `TelegramAPI.gs` (menu, perintah, panduan), `Tes.gs`.
 
 **Tes otomatis**
-- `hitungStreak_`: berturut-turut sampai hari ini, sampai kemarin (hari ini belum catat), putus, tanpa catatan.
-- Selamat streak hanya di milestone dan hanya untuk catatan pertama hari itu.
-- `tugasMalam`: user sudah catat → diam; belum catat → diingatkan; `/pengingat off` → diam; user nonaktif → dilewati.
-- `pasangPemicuHarian` tidak membuat pemicu ganda.
+- `tesBatch11()`: streak sampai kemarin / termasuk hari ini / putus / kosong / lintas bulan / catatan dobel di hari sama, milestone, pengingat (sudah catat, off, menyebut streak & nama depan, user baru), daftar pemicu.
+- Simulasi di Node (17 skenario, lintas tanggal): pengingat malam per user (belum catat, off, sudah catat, streak, belum pernah catat, tombol Menu), ucapan streak 7 hari di catatan pertama saja, menu menampilkan streak, pindah dompet sebagai catatan pertama, hari bukan milestone, streak putus, `/pengingat off/on` + header kolom H.
+- Pemicu pagi & malam terpasang tanpa dobel (simulasi konsultasi).
+- Regresi: isi sheet skenario lama sama.
 
 **Tes manual**
 - [ ] Jalankan ulang `pasangPemicuHarian()`.

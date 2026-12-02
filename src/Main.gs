@@ -229,6 +229,7 @@ function prosesPesan_(ctx, message) {
     "/cerewet": function () { sendMessage(chatId, aturCerewet_(ctx, parts[1])); },
     "/saldo": function () { perintahSaldo_(ctx, msgText); },
     "/nama": function () { sendMessage(chatId, aturNama_(ctx, msgText)); },
+    "/pengingat": function () { sendMessage(chatId, aturPengingat_(ctx, parts[1])); },
     "/pindahakun": function () { perintahPindahAkun_(ctx, msgText); },
     "/panduan": function () { sendCaraInput(ctx); },
     "/daftar": function () { sendMessage(chatId, "Akunmu sudah aktif terdaftar sebagai <b>" + user.Role + "</b> kok. Siap dipakai!"); },
@@ -358,6 +359,7 @@ function catatDanKirim_(ctx, kunciTemplate, tanggal, tx) {
   catatRiwayat_(ctx.chatId, "Meri", "mencatat " + tx.jenis + " Rp " + rp_(tx.nominal) + " " + normalizeDompet_(tx.dompet) + " (" + tx.kategori + ", token " + res.token + ")");
   tampilkan_(ctx, pesanTersimpan_(pilih_(kunci), tx, res.token), tombolTx_(res.token));
   kirimKomentar_(ctx, tx, res.token);
+  selamatStreak_(ctx, res.token);
 }
 
 // Simpan pindah dompet: Keluar dari asal + Masuk ke tujuan (+ biaya admin), semua dengan token yang sama.
@@ -383,6 +385,7 @@ function catatPindahDompet_(ctx, p) {
   tampilkan_(ctx, pesan, [[{ text: "🗑️ Hapus", callback_data: "deltx_" + token }]]);
   var minus = cekSaldoMinus_(milik_(getDashboardRows_(), ctx.user, false), dari, Number(p.nominal) + Number(p.biaya || 0));
   if (minus) sendMessage(ctx.chatId, minus);
+  selamatStreak_(ctx, token);
 }
 
 // ==========================================

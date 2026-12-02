@@ -125,7 +125,8 @@ function kirimMenu_(ctx) {
     [{ text: "📥 Unduh CSV", callback_data: "btn_ekspor_file" }, { text: "❓ Panduan", callback_data: "btn_cara_input" }]
   ];
   if (isAdmin_(ctx.user)) keyboard.push([{ text: "👥 Kelola Pengguna", callback_data: "btn_users_list" }]);
-  tampilkan_(ctx, responSapaan_(ctx.user.Nama) + "\n\nMau lihat apa?", keyboard);
+  var streak = hitungStreak_(milik_(getDashboardRows_(), ctx.user, false), new Date()).hari;
+  tampilkan_(ctx, responSapaan_(ctx.user.Nama) + (streak >= 2 ? "\n🔥 Streak mencatat: <b>" + streak + " hari</b>" : "") + "\n\nMau lihat apa?", keyboard);
 }
 
 var TEKS_BANTUAN_CARI_ = "🔍 Mau cari apa? Ketik misalnya:\n" +
@@ -169,6 +170,7 @@ function pasangDaftarPerintah() {
     { command: "budget", description: "Lihat/atur budget (mis. /budget makan 1,5jt)" },
     { command: "cerewet", description: "Atur komentar Meri: off / normal / bawel" },
     { command: "gajian", description: "Atur tanggal gajian (mis. /gajian 25)" },
+    { command: "pengingat", description: "Pengingat malam kalau belum mencatat: on / off" },
     { command: "hapus", description: "Hapus transaksi (/hapus TOKEN)" },
     { command: "edit", description: "Ubah transaksi (/edit TOKEN ...)" },
     { command: "nama", description: "Ganti nama panggilan (mis. /nama Budi)" },
@@ -204,7 +206,7 @@ function sendCaraInput(ctx) {
     "<i>\"aku beli sepatu 800rb nggak ya?\"</i> → aku hitung uang amanmu sampai gajian: gas, tunda, atau jangan\n\n" +
     "9️⃣ <b>Saldo:</b> <code>/saldo</code> lihat saldo tiap dompet; <code>/saldo bca 2,5jt</code> samakan dengan saldo asli (bukan pemasukan/pengeluaran)\n\n" +
     "🔟 <b>Akun:</b> <code>/nama Budi</code> ganti nama panggilan; ganti akun Telegram? ketik /pindahakun di akun lama lalu <code>/klaim KODE</code> di akun baru\n\n" +
-    "📌 <b>Lainnya:</b> <code>/gajian 25</code>, <code>/ekspor</code>, /menu";
+    "📌 <b>Lainnya:</b> <code>/gajian 25</code>, <code>/pengingat on|off</code> (pengingat malam), <code>/ekspor</code>, /menu";
   tampilkan_(ctx, msg, ctx.messageId ? [TOMBOL_MENU_] : null);
 }
 

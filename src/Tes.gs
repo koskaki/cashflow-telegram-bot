@@ -531,3 +531,28 @@ function tesBatch10() {
   }
   selesai_();
 }
+
+// Batch 11: pengingat harian + streak (fungsi murni).
+function tesBatch11() {
+  var r = function (tgl) { return { tanggalRaw: tgl }; };
+  var rabu = new Date(2026, 11, 10, 21);
+  var beruntun = [r("05/12/2026"), r("06/12/2026"), r("07/12/2026"), r("08/12/2026"), r("09/12/2026")];
+  cek_("streak sampai kemarin (hari ini belum catat)", hitungStreak_(beruntun, rabu).hari === 5 && !hitungStreak_(beruntun, rabu).hariIniAda);
+  cek_("streak termasuk hari ini", hitungStreak_(beruntun.concat([r("10/12/2026")]), rabu).hari === 6);
+  cek_("streak putus", hitungStreak_([r("01/12/2026"), r("02/12/2026")], rabu).hari === 0);
+  cek_("tanpa catatan", hitungStreak_([], rabu).hari === 0);
+  cek_("streak lewat pergantian bulan", hitungStreak_([r("30/11/2026"), r("01/12/2026")], new Date(2026, 11, 1)).hari === 2);
+  cek_("catatan dobel di hari yang sama dihitung sekali", hitungStreak_([r("10/12/2026"), r("10/12/2026")], rabu).hari === 1);
+
+  cek_("milestone 3, 7, 14, 30, 60, 100, 200", [3, 7, 14, 30, 60, 100, 200].every(milestoneStreak_));
+  cek_("bukan milestone 1, 4, 99, 150", ![1, 4, 99, 150].some(milestoneStreak_));
+
+  var user = { Nama: "Andi Saputra", Pengingat: "" };
+  cek_("sudah catat hari ini -> tidak diingatkan", teksPengingatMalam_(user, [r("10/12/2026")], rabu) === null);
+  cek_("pengingat off -> tidak diingatkan", teksPengingatMalam_({ Nama: "A", Pengingat: "OFF" }, [], rabu) === null);
+  var t = teksPengingatMalam_(user, beruntun, rabu);
+  cek_("belum catat + streak 5 -> pengingat menyebut streak & nama depan", /5/.test(t) && /streak/i.test(t) && t.indexOf("Saputra") === -1);
+  cek_("belum pernah catat -> pengingat biasa", !/streak/i.test(teksPengingatMalam_(user, [], rabu)));
+  cek_("pemicu harian pagi & malam terdaftar", PEMICU_HARIAN_.length === 2 && PEMICU_HARIAN_[1][0] === "tugasMalam");
+  selesai_();
+}

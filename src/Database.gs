@@ -261,7 +261,8 @@ function resolveUser_(chatId, username, nama) {
         Nama: rows[i][2] || nama,
         Role: (rows[i][3] || "user").toLowerCase(),
         TglGajian: rows[i][5] || "", // Kolom F (opsional), diatur lewat /gajian
-        Cerewet: rows[i][6] || ""    // Kolom G (opsional), diatur lewat /cerewet
+        Cerewet: rows[i][6] || "",   // Kolom G (opsional), diatur lewat /cerewet
+        Pengingat: rows[i][7] || ""  // Kolom H (opsional), diatur lewat /pengingat
       };
     }
   }

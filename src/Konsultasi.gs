@@ -217,10 +217,15 @@ function kirimPengingat() {
   }
 }
 
-// Jalankan sekali dari editor Apps Script: kirimPengingat() berjalan setiap hari sekitar jam 9 pagi.
+// Jalankan sekali dari editor Apps Script (aman dijalankan ulang, tidak membuat pemicu ganda):
+// kirimPengingat() setiap hari ±jam 9 pagi, tugasMalam() setiap hari ±jam 21.
+var PEMICU_HARIAN_ = [["kirimPengingat", 9], ["tugasMalam", 21]];
 function pasangPemicuHarian() {
+  var nama = PEMICU_HARIAN_.map(function (p) { return p[0]; });
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === "kirimPengingat") ScriptApp.deleteTrigger(t);
+    if (nama.indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger("kirimPengingat").timeBased().everyDays(1).atHour(9).create();
+  PEMICU_HARIAN_.forEach(function (p) {
+    ScriptApp.newTrigger(p[0]).timeBased().everyDays(1).atHour(p[1]).create();
+  });
 }

@@ -28,6 +28,10 @@ var TEMPLATE_ = {
   sering: ["Minggu ini {kat} sudah {kini} kali, minggu lalu cuma {lalu} kali 😅", "{kat} lagi sering nih: {kini} kali minggu ini 👀", "Ini {kat} yang ke-{kini} minggu ini lho 😄"],
   saldoMinus: ["Saldo {dompet} jadi -Rp {saldo}. Salah pilih dompet, atau ada pemasukan yang belum dicatat? 🤔", "Eh, saldo {dompet} sekarang minus Rp {saldo}. Mungkin dompetnya keliru? 🤔", "Saldo {dompet} di catatanku jadi -Rp {saldo}. Ada pemasukan yang belum dicatat? 🤔"],
   dobel: ["Ini bukan transaksi dobel kan? Barusan ada yang sama persis 🤔", "Hmm, barusan aku sudah catat yang sama persis. Dobel nggak? 🤔", "Transaksi ini kembar dengan yang barusan. Kalau dobel, hapus aja yang baru ya 🤔"],
+  // Pengingat malam & streak (Batch 11)
+  pengingatMalam: ["Hari ini belum catat apa-apa nih, {nama}. Beneran nggak jajan? 👀", "Malam, {nama}! Ada pengeluaran hari ini yang belum dicatat? ✍️", "Sebelum tidur, {nama}, ada yang mau dicatat dulu? Hari ini masih kosong nih 📒"],
+  pengingatStreak: ["Hari ini belum catat apa-apa nih, {nama}. Jangan sampai streak {streak} harimu putus ya 🔥", "Psst, streak {streak} hari kamu belum diamankan hari ini 🔥 Ada yang mau dicatat?", "Streak {streak} hari dipertaruhkan nih 😄 Catat satu transaksi aja biar nggak putus 🔥"],
+  streakSelamat: ["Sudah {hari} hari berturut-turut rajin mencatat 🔥 Keren!", "🔥 {hari} hari beruntun! Kebiasaan bagus, pertahankan ya", "Wah, {hari} hari nonstop mencatat 🔥 Aku bangga sama kamu!"],
   tidakPaham: ["Hmm, aku belum paham maksudnya nih {nama} 😅 Mau catat transaksi atau lihat laporan? Coba /menu ya.", "Aku belum nangkep pesan itu. Kalau mau catat, kirim aja kayak \"makan 25rb cash\" atau foto struknya ya.", "Maaf {nama}, aku kurang ngerti. Tekan /menu buat lihat semua yang bisa aku bantu ya 🙏"]
 };
 
@@ -83,6 +87,85 @@ function kalimatLaporan_(masuk, keluar) {
   if (!keluar) return "Belum ada pengeluaran di periode ini, mantap 👍";
   if (masuk >= keluar) return pickRandom_(["Masih aman, pemasukan lebih besar dari pengeluaran 👍", "Keuanganmu periode ini masih surplus, pertahankan ya 💪"]);
   return pickRandom_(["Pengeluaran lebih besar dari pemasukan nih, pelan-pelan ya 😅", "Periode ini lagi defisit, yuk direm sedikit belanjanya 🙏"]);
+}
+
+// ==========================================
+// STREAK & PENGINGAT MALAM
+// ==========================================
+
+// Hari berturut-turut yang punya minimal satu catatan (semua jenis), dihitung mundur dari hari ini,
+// atau dari kemarin jika hari ini belum ada catatan. rows: transaksi milik user.
+// Hasil: { hari, hariIniAda }
+function hitungStreak_(rows, now) {
+  var ada = {};
+  rows.forEach(function (r) { ada[r.tanggalRaw] = true; });
+  var fmt = function (t) { return pad2_(t.getDate()) + "/" + pad2_(t.getMonth() + 1) + "/" + t.getFullYear(); };
+  var tgl = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var hariIniAda = !!ada[fmt(tgl)];
+  if (!hariIniAda) tgl.setDate(tgl.getDate() - 1);
+  var hari = 0;
+  while (ada[fmt(tgl)]) {
+    hari++;
+    tgl.setDate(tgl.getDate() - 1);
+  }
+  return { hari: hari, hariIniAda: hariIniAda };
+}
+
+// Hari ke-3, 7, 14, 30, 60, 100, lalu setiap kelipatan 100.
+function milestoneStreak_(hari) {
+  return [3, 7, 14, 30, 60].indexOf(hari) !== -1 || (hari >= 100 && hari % 100 === 0);
+}
+
+// Dipanggil setelah mencatat: ucapkan selamat jika ini catatan pertama hari ini dan streak mencapai milestone.
+function selamatStreak_(ctx, token) {
+  var hariIni = hariIni_();
+  var rows = milik_(getDashboardRows_(), ctx.user, false);
+  var tokenHariIni = {};
+  rows.forEach(function (r) { if (r.tanggalRaw === hariIni) tokenHariIni[r.token || r.id] = true; });
+  if (Object.keys(tokenHariIni).length !== 1 || !tokenHariIni[token]) return; // bukan catatan pertama hari ini
+  var streak = hitungStreak_(rows, new Date()).hari;
+  if (milestoneStreak_(streak)) sendMessage(ctx.chatId, pilih_("streakSelamat", { hari: streak }));
+}
+
+// Teks pengingat malam untuk satu user, atau null jika tidak perlu diingatkan.
+function teksPengingatMalam_(user, rows, now) {
+  if (String(user.Pengingat || "").toLowerCase() === "off") return null;
+  var s = hitungStreak_(rows, now);
+  if (s.hariIniAda) return null;
+  var data = { nama: namaDepan_(user.Nama), streak: s.hari };
+  return s.hari >= 2 ? pilih_("pengingatStreak", data) : pilih_("pengingatMalam", data);
+}
+
+// Dijalankan pemicu malam (±21.00): ingatkan user aktif yang belum mencatat hari ini.
+function tugasMalam() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var semua = getDashboardRows_();
+    var users = getUsersSheet_().getDataRange().getValues();
+    var now = new Date();
+    for (var i = HEADER_ROWS.Users; i < users.length; i++) {
+      var chatId = String(users[i][1]).replace(/^'/, "").trim();
+      if (!chatId) continue;
+      var user = { ChatID: chatId, Nama: users[i][2], Pengingat: users[i][7] };
+      var teks = teksPengingatMalam_(user, semua.filter(function (r) { return r.chatId === chatId; }), now);
+      if (teks) sendMessageWithKeyboard(chatId, teks, [[{ text: "🏠 Menu", callback_data: "menu_utama" }]]);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function aturPengingat_(ctx, arg) {
+  var nilai = String(arg || "").toLowerCase();
+  if (nilai !== "on" && nilai !== "off") {
+    return "Pengingat malam sekarang <b>" + (String(ctx.user.Pengingat).toLowerCase() === "off" ? "mati" : "nyala") + "</b>. " +
+      "Atur dengan <code>/pengingat on</code> atau <code>/pengingat off</code>.";
+  }
+  var sheet = getUsersSheet_();
+  if (!String(sheet.getRange(1, 8).getValue()).trim()) sheet.getRange(1, 8).setValue("Pengingat");
+  sheet.getRange(ctx.user.rowIndex, 8).setValue(nilai);
+  return nilai === "off" ? "Oke, aku nggak ngingetin tiap malam lagi 🤐" : "Sip, aku ingetin tiap malam kalau kamu belum catat ya 🌙";
 }
 
 // ==========================================
