@@ -2,8 +2,16 @@
 // SPREADSHEET READ / WRITE & USER STORE
 // ==========================================
 
+// Spreadsheet dibuka sekali per request.
+var SS_CACHE_ = null;
 function getSpreadsheet_() {
-  return SpreadsheetApp.openByUrl(SS_URL);
+  if (!SS_CACHE_) SS_CACHE_ = SpreadsheetApp.openByUrl(SS_URL);
+  return SS_CACHE_;
+}
+
+function isAdmin_(user) {
+  var role = String((user && user.Role) || "").toLowerCase();
+  return role === "admin" || role === "superadmin";
 }
 
 // Admin hanya boleh mengelola user ber-role "user"; superadmin boleh semua.
@@ -13,16 +21,16 @@ function bolehKelola_(pemanggil, target) {
 }
 
 function getDashboardSheet_() {
-  var ss = SpreadsheetApp.openByUrl(SS_URL);
+  var ss = getSpreadsheet_();
   return ss.getSheetByName(SHEET_TRANSAKSI) || ss.getSheetByName("Dashboard");
 }
 
 function getUsersSheet_() {
-  return SpreadsheetApp.openByUrl(SS_URL).getSheetByName(SHEET_USERS);
+  return getSpreadsheet_().getSheetByName(SHEET_USERS);
 }
 
 function ensureSheets_() {
-  var ss = SpreadsheetApp.openByUrl(SS_URL);
+  var ss = getSpreadsheet_();
   if (!ss.getSheetByName(SHEET_TRANSAKSI) && !ss.getSheetByName("Dashboard")) {
     ss.insertSheet(SHEET_TRANSAKSI).appendRow(["ID", "Token", "Tanggal", "Jenis", "Dompet", "Uang", "Kategori", "Detail", "ChatID", "Username", "Nama"]);
   }
@@ -30,6 +38,14 @@ function ensureSheets_() {
     ss.insertSheet(SHEET_USERS).appendRow(["Username", "ChatID", "Nama", "Role", "TanggalDitambahkan"]);
   }
 }
+
+// Kategori untuk perpindahan uang antar dompet sendiri (transfer, tarik/setor tunai, top up).
+// Baris berkategori ini mengubah saldo per dompet, tetapi tidak dihitung sebagai pemasukan/pengeluaran.
+var KATEGORI_PINDAH = "Pindah Dompet";
+
+// Nama dompet umum, dipakai untuk membedakan "transfer ke BCA" (pindah dompet) dari "transfer ke ibu" (pengeluaran).
+var DOMPET_UMUM = ["Cash", "BCA", "BRI", "BNI", "BSI", "CIMB", "Mandiri", "Permata", "BTN", "Jago", "Blu", "Seabank",
+  "Jenius", "Livin", "Gopay", "Ovo", "Dana", "Shopeepay", "Linkaja", "Flip"];
 
 // Menyeragamkan penulisan dompet (CASH, cash, Cash -> Cash; bri -> BRI, dll.)
 function normalizeDompet_(str) {
@@ -42,7 +58,18 @@ function normalizeDompet_(str) {
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
 
+// Data transaksi dibaca sekali per request. Setiap fungsi yang menulis ke sheet Transaksi wajib memanggil resetBaris_().
+var BARIS_CACHE_ = null;
 function getDashboardRows_() {
+  if (!BARIS_CACHE_) BARIS_CACHE_ = bacaBarisTransaksi_();
+  return BARIS_CACHE_;
+}
+
+function resetBaris_() {
+  BARIS_CACHE_ = null;
+}
+
+function bacaBarisTransaksi_() {
   var sheet = getDashboardSheet_();
   if (!sheet) return [];
   var raw = sheet.getDataRange().getValues();
@@ -87,6 +114,7 @@ function getDashboardRows_() {
       dompet: normalizeDompet_(row[4]),     // Kolom E: Dompet
       nominal: nominal,
       kategori: String(row[6] || "-"),     // Kolom G: Kategori
+      pindah: String(row[6] || "").trim().toLowerCase() === KATEGORI_PINDAH.toLowerCase(),
       detail: String(row[7] || "-"),       // Kolom H: Detail
       chatId: String(row[8] || "").trim(), // Kolom I: ChatID
       username: String(row[9] || "").trim(), // Kolom J: Username
@@ -120,7 +148,8 @@ function generateTokenTransaksi_() {
   return token;
 }
 
-function simpanBaris_(tanggal, jenis, dompet, uang, kategori, detail, chatId, username, nama) {
+// `token` opsional: baris-baris pindah dompet memakai token yang sama supaya terhapus bersama.
+function simpanBaris_(tanggal, jenis, dompet, uang, kategori, detail, chatId, username, nama, token) {
   var sheet = getDashboardSheet_();
   var rows = sheet.getDataRange().getValues();
 
@@ -131,7 +160,7 @@ function simpanBaris_(tanggal, jenis, dompet, uang, kategori, detail, chatId, us
   var tglStr = String(tanggal);
 
   var sysId = generateCustomId_(tglStr, jenis, dompet);
-  var tokenTx = generateTokenTransaksi_();
+  var tokenTx = token || generateTokenTransaksi_();
 
   // Urutan kolom: 
   // [0] ID, [1] Token, [2] Tanggal, [3] Jenis, [4] Dompet, [5] Uang, 
@@ -169,6 +198,7 @@ function simpanBaris_(tanggal, jenis, dompet, uang, kategori, detail, chatId, us
 
   // Format rupiah di Kolom F (kolom ke-6)
   sheet.getRange(targetRow, 6).setNumberFormat('"Rp"#,##0');
+  resetBaris_();
 
   // Kembalikan ID sistem dan Token
   return { id: sysId, token: tokenTx };
@@ -215,7 +245,7 @@ function isBootstrapSuperAdmin_(chatId) {
 }
 
 function handleHapusUser_(msgText, caller) {
-  if (caller.Role !== "admin" && caller.Role !== "superadmin") return "❌ Khusus admin/superadmin.";
+  if (!isAdmin_(caller)) return "❌ Khusus admin/superadmin.";
   var p = msgText.split(" ").filter(Boolean);
   if (p.length < 2) return "⚠️ Format: <code>/hapususer @username</code>";
   var sheet = getUsersSheet_();
@@ -232,13 +262,11 @@ function handleHapusUser_(msgText, caller) {
 }
 
 function handleListUsers_(caller) {
-  var callerRole = (caller.Role || "").toLowerCase();
-  if (callerRole !== "admin" && callerRole !== "superadmin") {
+  if (!isAdmin_(caller)) {
     return "❌ Akses ditolak. Hanya Admin atau Superadmin yang dapat melihat daftar pengguna.";
   }
 
-  var ss = (typeof getSpreadsheet_ === "function") ? getSpreadsheet_() : SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName("Users");
+  var sheet = getUsersSheet_();
   if (!sheet) return "❌ Sheet 'Users' tidak ditemukan.";
 
   var data = sheet.getDataRange().getValues();
@@ -298,77 +326,51 @@ function getUserByUsername_(username) {
 // Periode: "kemarin", "minggulalu", "bulanlalu"
 // ==========================================
 
+// Rentang tanggal (awal & akhir, jam 00:00) + label untuk periode evaluasi.
+function rentangEvaluasi_(periode, now) {
+  var y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  var fmt = function (t) { return Utilities.formatDate(t, "GMT+7", "dd/MM/yyyy"); };
+
+  if (periode === "kemarin") {
+    var kemarin = new Date(y, m, d - 1);
+    return { awal: kemarin, akhir: kemarin, label: "Kemarin (" + fmt(kemarin) + ")" };
+  }
+  if (periode === "minggulalu") {
+    var keSenin = (now.getDay() + 6) % 7; // jarak hari ini ke Senin (Minggu = 6)
+    var awal = new Date(y, m, d - keSenin - 7);
+    var akhir = new Date(y, m, d - keSenin - 1);
+    return { awal: awal, akhir: akhir, label: "Minggu Lalu (" + fmt(awal) + " s/d " + fmt(akhir) + ")" };
+  }
+  // Default: bulan lalu
+  var awalBulan = new Date(y, m - 1, 1);
+  return {
+    awal: awalBulan,
+    akhir: new Date(y, m, 0),
+    label: "Bulan Lalu (" + pad2_(awalBulan.getMonth() + 1) + "-" + awalBulan.getFullYear() + ")"
+  };
+}
+
 function getRekapPeriodeEvaluasi_(chatId, periode) {
-  var rows = getDashboardRows_();
-  var now = new Date();
+  var rentang = rentangEvaluasi_(periode, new Date());
   var totalMasuk = 0;
   var totalKeluar = 0;
   var kategoriKeluar = {};
-  var labelPeriode = "";
 
-  if (periode === "kemarin") {
-    var dKemarin = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    var tglTarget = Utilities.formatDate(dKemarin, "GMT+7", "dd/MM/yyyy");
-    labelPeriode = "Kemarin (" + tglTarget + ")";
+  getDashboardRows_().forEach(function (r) {
+    if (String(r.chatId) !== String(chatId) || r.pindah) return;
+    var tgl = new Date(Number(r.tahun), Number(r.bulan) - 1, Number(r.hari));
+    if (tgl < rentang.awal || tgl > rentang.akhir) return;
 
-    rows.forEach(function (r) {
-      if (String(r.chatId) === String(chatId) && r.tanggalRaw === tglTarget) {
-        if (r.jenis === "masuk") totalMasuk += r.nominal;
-        if (r.jenis === "keluar") {
-          totalKeluar += r.nominal;
-          var kat = r.kategori || "Lain-lain";
-          kategoriKeluar[kat] = (kategoriKeluar[kat] || 0) + r.nominal;
-        }
-      }
-    });
+    if (r.jenis === "masuk") {
+      totalMasuk += r.nominal;
+    } else {
+      totalKeluar += r.nominal;
+      var kat = r.kategori || "Lain-lain";
+      kategoriKeluar[kat] = (kategoriKeluar[kat] || 0) + r.nominal;
+    }
+  });
 
-  } else if (periode === "minggulalu") {
-    // Menghitung Senin - Minggu pada pekan lalu
-    var dayOfWeek = now.getDay(); // 0: Minggu, 1: Senin, dst.
-    var distanceToMon = (dayOfWeek === 0) ? 6 : (dayOfWeek - 1);
-
-    var startLastWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMon - 7);
-    var endLastWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMon - 1);
-
-    var startStr = Utilities.formatDate(startLastWeek, "GMT+7", "dd/MM/yyyy");
-    var endStr = Utilities.formatDate(endLastWeek, "GMT+7", "dd/MM/yyyy");
-    labelPeriode = "Minggu Lalu (" + startStr + " s/d " + endStr + ")";
-
-    rows.forEach(function (r) {
-      if (String(r.chatId) === String(chatId)) {
-        var dp = r.tanggalRaw.split("/");
-        var rowDate = new Date(parseInt(dp[2], 10), parseInt(dp[1], 10) - 1, parseInt(dp[0], 10));
-        if (rowDate >= startLastWeek && rowDate <= endLastWeek) {
-          if (r.jenis === "masuk") totalMasuk += r.nominal;
-          if (r.jenis === "keluar") {
-            totalKeluar += r.nominal;
-            var kat = r.kategori || "Lain-lain";
-            kategoriKeluar[kat] = (kategoriKeluar[kat] || 0) + r.nominal;
-          }
-        }
-      }
-    });
-
-  } else {
-    // Default: Bulan Lalu
-    var targetDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    var targetBulan = pad2_(targetDate.getMonth() + 1);
-    var targetTahun = String(targetDate.getFullYear());
-    var targetBulanTahun = targetBulan + "-" + targetTahun;
-    labelPeriode = "Bulan Lalu (" + targetBulanTahun + ")";
-
-    rows.forEach(function (r) {
-      if (String(r.chatId) === String(chatId) && r.bulanTahun === targetBulanTahun) {
-        if (r.jenis === "masuk") totalMasuk += r.nominal;
-        if (r.jenis === "keluar") {
-          totalKeluar += r.nominal;
-          var kat = r.kategori || "Lain-lain";
-          kategoriKeluar[kat] = (kategoriKeluar[kat] || 0) + r.nominal;
-        }
-      }
-    });
-  }
-
+  var labelPeriode = rentang.label;
   var katSorted = Object.keys(kategoriKeluar).map(function (k) {
     return { nama: k, total: kategoriKeluar[k] };
   }).sort(function (a, b) {

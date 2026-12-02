@@ -7,7 +7,7 @@ Isi dokumen:
 1. Kondisi saat ini
 2. Cara testing (berlaku untuk semua batch)
 3. Peta batch
-4. Detail batch 1–10
+4. Detail batch 1–11
 5. Lampiran spesifikasi (bug, kode, UX, AI & kepribadian Meri, fitur)
 6. Kemungkinan fitur tambahan
 
@@ -108,6 +108,7 @@ Setiap batch punya **checklist manual**. Kerjakan di bot asli, lalu centang satu
 | 1 | Data & keamanan | 🔴 Kritis | Ada data yang salah tercatat dan celah hak akses |
 | 2 | Tombol & pesan yang gagal diam-diam | 🔴 Tinggi | Fitur yang sudah ada kadang tidak berfungsi tanpa kabar |
 | 3 | Penyederhanaan kode | 🟠 Tinggi | Fondasi semua fitur baru; perilaku tidak berubah |
+| 3B | Pindah dompet (transfer, tarik/setor tunai, top up) | 🟠 Tinggi | Transfer tercatat sebagai pengeluaran membuat laporan dan saldo salah |
 | 4 | Tampilan + kepribadian Meri | 🟠 Sedang | Bot terasa lebih enak dipakai dan lebih manusiawi |
 | 5 | Struk & input AI lebih pintar | 🟡 Sedang | Memperbaiki fitur harian yang sudah ada |
 | 6 | Cari transaksi + pembanding | 🟡 Sedang | Fitur baru pertama; fungsinya dipakai batch 7–8 |
@@ -115,6 +116,7 @@ Setiap batch punya **checklist manual**. Kerjakan di bot asli, lalu centang satu
 | 8 | Tanya Meri "beli nggak ya?" | 🟢 Normal | Memakai rekap dari batch 6–7 |
 | 9 | Input voice note | 🔵 Rendah | Memakai jalur AI dari batch 5 |
 | 10 | Balasan voice note | 🔵 Rendah | Butuh setup Google Cloud TTS |
+| 11 | AI cadangan (Groq, OpenRouter) | 🔵 Setelah semua batch | Bot tetap jalan saat Gemini error atau kena limit |
 
 ---
 
@@ -201,21 +203,24 @@ cek_("superadmin bisa ubah admin",     bolehKelola_({Role:"superadmin"}, {Role:"
 
 **Tujuan:** kode lebih pendek dan mudah dipahami. **Perilaku tidak berubah sama sekali.**
 
-**Isi:** Lampiran B (struktur file baru, `tg_()`, `gemini_()`, routing tabel, satu pesan sukses, satu fungsi evaluasi, satu formatter laporan, satu kali baca sheet per request).
+**Isi (sudah dikerjakan):**
+- File baru `Gemini.gs`: satu helper `gemini_()` untuk OCR struk, teks bebas, dan evaluasi (sebelumnya 3 salinan kode fetch).
+- `Main.gs`: if-else ±650 baris diganti tabel `RUTE_LAPORAN` & `RUTE_EVALUASI` + fungsi kecil per tombol (`tombolSetRole_`, `tombolSimpanStruk_`, dll.).
+- Satu `catatDanKirim_()` untuk pesan sukses (manual, AI, struk), satu `kirimEvaluasi_()`, satu `cariTransaksiMilik_()` untuk hapus & edit, satu `cariUser_()` & `isiBarisUser_()` untuk sheet Users.
+- `Report.gs`: helper bersama `hitungPerDompet_`, `barisDetail_`, `tabelDompet_`, `milik_` dipakai laporan biasa dan laporan khusus.
+- `isAdmin_()` menggantikan semua cek role manual.
+- Spreadsheet dibuka sekali dan sheet Transaksi dibaca sekali per request (`getSpreadsheet_` & `getDashboardRows_` di-cache, direset oleh `resetBaris_()` setiap kali sheet ditulis).
+- `getRekapPeriodeEvaluasi_`: satu loop + `rentangEvaluasi_()`.
 
-**File:** semua file `src/*.gs`. Muncul file baru `Router.gs`, `Telegram.gs`, `Gemini.gs`. `TelegramAPI.gs` dihapus.
+**Perubahan perilaku yang disengaja:**
+- Contoh `/edit` di pesan sukses memakai nama dompet yang sudah dirapikan (`bca` menjadi `BCA`).
+- Pesan tunggu evaluasi lewat perintah sekarang sama dengan lewat tombol ("menganalisis keuangan ...").
+- `/detailkhusus` sekarang menampilkan token tiap transaksi (sebelumnya menyuruh "salin token di atas" padahal tokennya tidak ada).
 
-**Tes otomatis:** jalankan ulang `tesBatch1()` dan `tesBatch2()`. Tambahkan `tesBatch3()`:
-```js
-// setiap perintah & tombol lama masih terdaftar di tabel router
-["/menu","/ringkasan","/hariini","/mingguini","/bulanini","/detail","/detailhariini",
- "/evaluasi","/evaluasikemarin","/evaluasiminggulalu","/ekspor","/hapus","/edit","/users",
- "/tambahuser","/hapususer","/ringkasankhusus","/detailkhusus","/cara_input","/daftar"
-].forEach(function (c) { cek_("router kenal " + c, !!cariRute_(c)); });
-// laporan bulan ini sebelum & sesudah refactor menghasilkan teks yang sama
-cek_("laporan identik", laporanBaru_ === LAPORAN_SEBELUM_REFACTOR_);
-```
-Sebelum refactor, simpan output beberapa laporan dari sheet uji ke Script Properties sebagai pembanding.
+**File:** semua `src/*.gs` + file baru `src/Gemini.gs`. Di Apps Script: buat file `Gemini`, lalu ganti seluruh isi file lainnya.
+
+**Tes otomatis:** `tesBatch1()`, `tesBatch1Sheet()`, `tesBatch2()`, `tesBatch2Sheet()`, dan `tesBatch3()` (rute lengkap, rentang evaluasi termasuk hari Minggu dan pergantian tahun, `isAdmin_`, hitung per dompet).
+Selain itu, ±60 skenario (perintah, tombol, struk, AI, 3 role, user tak terdaftar) dijalankan di Node terhadap kode lama dan kode baru. Semua pesan dan isi sheet akhirnya dibandingkan; yang berbeda hanya 3 perubahan di atas.
 
 **Tes manual (regresi penuh)**
 - [ ] Semua tombol di `/menu` dicoba satu per satu.
@@ -225,7 +230,34 @@ Sebelum refactor, simpan output beberapa laporan dari sheet uji ke Script Proper
 - [ ] Ekspor CSV.
 - [ ] Alur pendaftaran user baru sampai disetujui.
 
-**Selesai jika:** semua tes lolos, checklist tercentang, dan total baris kode turun ±50%.
+**Selesai jika:** semua tes lolos dan checklist tercentang. (Hasil: 2.356 → 1.916 baris tanpa `Tes.gs`, turun ±19%. Sisanya sebagian besar teks pesan, yang akan dirombak di Batch 4.)
+
+---
+
+### Batch 3B — Pindah Dompet 🟠 (sudah dikerjakan)
+
+**Tujuan:** perpindahan uang antar dompet sendiri (transfer, tarik tunai, setor tunai, top up) mengubah saldo per dompet, tetapi **tidak** dihitung sebagai pemasukan atau pengeluaran.
+
+**Isi:** Lampiran E-8.
+
+**File:** `Main.gs` (`parseNominal_`, `parsePindahDompet_`, `simpanPindahDompet_`, `catatPindahDompet_`, hapus per token), `Database.gs` (`KATEGORI_PINDAH`, `DOMPET_UMUM`, kolom `pindah`, parameter `token` di `simpanBaris_`), `Report.gs` (total & ikon 🔁), `Gemini.gs` (tipe `transfer`), `TelegramAPI.gs` (panduan).
+
+**Tes otomatis**
+- `tesPindahDompet()`: `parseNominal_` (25rb, 1,5jt, 1.500rb, 50.000, Rp20k), 8 cara menulis pindah dompet, 7 kasus yang **bukan** pindah dompet (transfer ke orang, "pindah kos", topup game, tanpa "ke", tanpa nominal, dompet sama, tidak diawali kata kunci), total per dompet, ikon 🔁.
+- `tesPindahDompetSheet()`: 3 baris bertoken sama, hanya biaya admin yang dihitung keluar, evaluasi bulan lalu tidak menghitung pindah dompet, edit ditolak, hapus menghapus semua baris.
+- Simulasi alur lengkap di Node (pesan, laporan, saldo, edit, tombol hapus, jalur AI) dan pembandingan regresi: hasil lama tidak berubah kecuali teks panduan.
+
+**Tes manual**
+- [ ] `transfer 500rb bca ke gopay` → pesan 🔁, `/ringkasan bulanini`: total keluar tidak bertambah, saldo BCA turun & Gopay naik.
+- [ ] `tarik tunai 200rb bri` → saldo Cash naik.
+- [ ] `topup gopay 50rb dari bca admin 1000` → biaya admin muncul sebagai pengeluaran.
+- [ ] `transfer 500rb bca ke ibu` → dicatat sebagai **pengeluaran** (lewat AI), bukan pindah dompet.
+- [ ] Kalimat bebas, mis. "barusan mindahin cepek dari jago ke dana" → dikenali AI sebagai pindah dompet.
+- [ ] Tombol 🗑️ di pesan pindah dompet → semua barisnya terhapus.
+- [ ] `/edit <token pindah dompet> ...` → ditolak dengan saran hapus lalu catat ulang.
+- [ ] `keluar 25rb cash makan` → tercatat Rp 25.000 (sebelumnya terbaca Rp 25).
+
+**Selesai jika:** semua tes lolos dan checklist tercentang.
 
 ---
 
@@ -243,7 +275,7 @@ Sebelum refactor, simpan output beberapa laporan dari sheet uji ke Script Proper
   - `/gajian <tgl>`.
   - Ingatan 5 pesan terakhir.
 
-**File:** `Router.gs`, `Telegram.gs`, `Gemini.gs`, `Meri.gs` (baru, kumpulan template), `Database.gs` (kolom `TglGajian`)
+**File:** `Main.gs`, `TelegramAPI.gs`, `Gemini.gs`, `Meri.gs` (baru, kumpulan template), `Database.gs` (kolom `TglGajian`)
 
 **Tes otomatis `tesBatch4()`**
 ```js
@@ -278,7 +310,7 @@ cek_("tidak ada pesan bergaya sistem tersisa", !/Berhasil Disimpan|Terjadi error
   - Tanggal relatif.
   - Edit lewat balasan ("ubah jadi 30rb").
 
-**File:** `Gemini.gs`, `Router.gs`, `Main.gs`
+**File:** `Gemini.gs`, `Main.gs`
 
 **Tes otomatis `tesBatch5()`** (bagian yang tidak memanggil Gemini)
 ```js
@@ -312,7 +344,7 @@ Target: minimal 9 dari 11 kasus benar.
 
 **Isi:** Lampiran E-1. Fungsi inti `hitungPeriode_(rows, kata, periode)` dan `periodeSebelumnya_(periode)` dibuat di sini dan dipakai ulang oleh batch 7–8.
 
-**File:** `Report.gs`, `Router.gs`, `Gemini.gs` (tipe `cari`)
+**File:** `Report.gs`, `Main.gs`, `Gemini.gs` (tipe `cari`)
 
 **Tes otomatis `tesBatch6()`** (data palsu di memori, tidak perlu sheet)
 ```js
@@ -346,7 +378,7 @@ cek_("minggu dimulai Senin", rentang_("mingguini", new Date(2026, 11, 3)).awal.g
 
 **Isi:** Lampiran E-2 (budget), E-3 (pembanding otomatis dan `/cerewet`), E-4 (saldo minus, transaksi tidak biasa, kemungkinan dobel).
 
-**File:** `Meri.gs`, `Database.gs` (sheet `Budget`, kolom `Cerewet`), `Router.gs`
+**File:** `Meri.gs`, `Database.gs` (sheet `Budget`, kolom `Cerewet`), `Main.gs`
 
 **Tes otomatis `tesBatch7()`**
 ```js
@@ -380,7 +412,7 @@ cek_("saldo minus terdeteksi", peringatanSaldo_({Gopay:-15000}, "Gopay") !== nul
 
 **Isi:** Lampiran E-5. Vonis ditentukan kode; Gemini hanya menuliskan jawabannya.
 
-**File:** `Meri.gs`, `Gemini.gs` (tipe `konsultasi`), `Router.gs`
+**File:** `Meri.gs`, `Gemini.gs` (tipe `konsultasi`), `Main.gs`
 
 **Tes otomatis `tesBatch8()`** (vonis harus pasti, tanpa AI)
 ```js
@@ -407,7 +439,7 @@ cek_("langganan dihitung per bulan",        vonis_({harga:54000, rutin:true, sal
 
 **Isi:** Lampiran E-6 bagian A.
 
-**File:** `Main.gs`/`Router.gs` (deteksi `voice`), `Telegram.gs` (`getTelegramFile_`), `Gemini.gs` (input audio)
+**File:** `Main.gs` (deteksi `voice`), `TelegramAPI.gs` (`getTelegramFile_`), `Gemini.gs` (input audio)
 
 **Tes otomatis `tesBatch9()`**
 ```js
@@ -435,7 +467,7 @@ cek_("mime audio benar", mimeVoice_({mime_type: "audio/ogg"}) === "audio/ogg");
 
 **Isi:** Lampiran E-6 bagian B.
 
-**File:** `Telegram.gs` (`sendVoice`), `Meri.gs` (`suaraMeri_`), `Database.gs` (kolom `Suara`)
+**File:** `TelegramAPI.gs` (`sendVoice`), `Meri.gs` (`suaraMeri_`), `Database.gs` (kolom `Suara`)
 
 **Tes otomatis `tesBatch10()`**
 ```js
@@ -455,6 +487,23 @@ cek_("TTS gagal -> tetap teks",    balasDenganFallback_(ttsPalsuGagal_).terkirim
 - [ ] Suara terdengar natural berbahasa Indonesia.
 
 **Selesai jika:** checklist tercentang.
+
+---
+
+### Batch 11 — AI Cadangan 🔵 (setelah semua batch)
+
+**Tujuan:** jika Gemini error atau kena limit, bot otomatis memakai AI cadangan yang gratis.
+
+**Isi**
+- `gemini_()` diganti `ai_()`: coba Gemini, lalu **Groq**, lalu **OpenRouter** (model `:free`).
+- Satu fungsi `openaiCompat_()` untuk Groq dan OpenRouter (formatnya sama). Gambar struk dikirim sebagai `data:image/jpeg;base64,...`.
+- API key dan nama model di Script Properties: `GROQ_API_KEY`, `GROQ_MODEL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`. Model gratis sering berganti, jadi cukup ubah properti tanpa mengubah kode.
+- Jika semua gagal, Meri menjawab dengan ramah.
+- Opsional nanti: Mistral (paket Experiment, perlu verifikasi HP) sebagai lapis ketiga.
+
+**Catatan privasi:** sebagian model gratis OpenRouter dan Mistral Experiment memakai prompt untuk melatih model, termasuk foto struk. Pilih model yang penyedianya tidak melatih dari data, atau pakai Groq saja.
+
+**Tes:** provider tiruan yang sengaja gagal untuk memastikan urutan cadangan berjalan; tes manual dengan Gemini dimatikan sementara.
 
 ---
 
@@ -487,19 +536,20 @@ Urut dari dampak terbesar.
 
 Target: ±2.500 baris menjadi ±1.200 baris dengan perilaku yang sama.
 
-**Struktur file baru**
+**Struktur file**
 
 | File | Isi |
 |------|-----|
-| `Config.gs` | Properti + konstanta kolom (`COL = {ID:0, TOKEN:1, ...}`) |
-| `Main.gs` | `doPost` pendek: ambil user, lalu teruskan ke router |
-| `Router.gs` | Tabel perintah & tombol (pengganti if-else panjang) |
-| `Telegram.gs` | `tg_(method, payload)`, `kirim_`, `editPesan_`, `jawabTombol_`, `esc_` |
-| `Gemini.gs` | `gemini_(prompt, file, schema)` + prompt (struk, teks bebas, evaluasi) |
-| `Database.gs` | Baca/tulis sheet, user, satu `simpanBaris_` |
-| `Report.gs` | Satu `formatLaporan_` untuk laporan biasa, khusus, dan pencarian |
-| `Meri.gs` | Template pesan Meri dan komentar setelah transaksi |
+| `Config.gs` | Script Properties dan nama sheet |
+| `Main.gs` | `doPost`, tabel rute, handler pesan & tombol, parser input, hapus/edit transaksi, `/tambahuser` |
+| `Gemini.gs` | `gemini_()` + OCR struk, teks bebas, evaluasi |
+| `TelegramAPI.gs` | `postTelegram_`, `sendMessage`, `esc_`, cache tombol, menu, notifikasi pendaftaran, respon lokal, ekspor CSV |
+| `Database.gs` | Baca/tulis sheet, user, `simpanBaris_`, rekap evaluasi |
+| `Report.gs` | Laporan ringkasan/detail/khusus |
 | `Tes.gs` | Tes otomatis per batch |
+| `Meri.gs` | (Batch 4) template pesan Meri dan komentar setelah transaksi |
+
+Rencana awal memecah lagi menjadi `Router.gs` dan `Telegram.gs`, tetapi tidak dilakukan: setiap file baru menambah langkah salin-tempel di Apps Script, dan memindah fungsi antar file berisiko meninggalkan fungsi ganda.
 
 **Langkah utama**
 
@@ -860,13 +910,44 @@ Kelihatannya bayar pakai QRIS BCA ya?
 
 ---
 
+#### E-8. Pindah Dompet (Transfer, Tarik/Setor Tunai, Top Up)
+
+**Cara menulis** (tanpa AI, harus diawali kata kunci):
+
+```
+transfer 500rb bca ke gopay
+tf 100k dari jago ke bri
+tarik tunai 200rb bri          -> BRI ke Cash
+setor 300rb ke bca             -> Cash ke BCA
+topup gopay 50rb dari bca
+tf 1jt bca ke bri admin 2500   -> biaya admin dicatat terpisah
+```
+
+Kalimat lain ("barusan mindahin cepek dari jago ke dana") dikenali Gemini sebagai tipe `transfer`.
+
+**Pengaman:** dompet asal dan tujuan harus dompet yang sudah pernah dipakai user atau ada di daftar `DOMPET_UMUM` (Cash, BCA, BRI, Gopay, Dana, dll.). Jadi `transfer 500rb bca ke ibu` **bukan** pindah dompet. Pesan itu diteruskan ke AI dan dicatat sebagai pengeluaran. Kata kunci `transfer/tf/pindah` juga wajib memakai "ke", supaya "pindah kos bayar 500rb" tidak salah tangkap.
+
+**Penyimpanan:** baris Keluar dari asal dan baris Masuk ke tujuan, kategori `Pindah Dompet`, detail `BCA → Gopay`. Biaya admin menjadi baris ketiga (Keluar, kategori `Biaya Admin`). **Semua baris memakai token yang sama.**
+
+**Efek:**
+- Saldo per dompet berubah sesuai perpindahan.
+- Total Masuk, Total Keluar, Arus Kas, evaluasi AI, dan perbandingan bulanan tidak menghitung baris `Pindah Dompet`. Biaya admin tetap dihitung pengeluaran.
+- Laporan detail memakai ikon 🔁.
+- `/hapus <token>` atau tombol 🗑️ menghapus semua baris bertoken sama. Hapus lewat ID salah satu baris juga ikut menghapus pasangannya.
+- `/edit` ditolak untuk pindah dompet. User diminta menghapus lalu mencatat ulang.
+
+**Bonus perbaikan:** nominal sekarang dibaca oleh `parseNominal_`, sehingga `keluar 25rb cash makan` tercatat Rp 25.000 (sebelumnya Rp 25). Berlaku juga untuk format multiline dan `/edit`.
+
+**Batasan:** transfer lama yang sudah tercatat sebagai pengeluaran tidak berubah otomatis. Ubah manual di sheet: ganti kategorinya menjadi `Pindah Dompet` dan tambahkan baris Masuk pasangannya dengan token yang sama.
+
+---
+
 ## 6. Kemungkinan Fitur Tambahan
 
-Belum masuk batch. Bisa dijadikan batch 11 dan seterusnya, dengan format yang sama.
+Belum masuk batch. Bisa dijadikan batch 12 dan seterusnya, dengan format yang sama.
 
 - **Pengingat harian.** Trigger jam 21.00: "Hari ini belum catat apa-apa nih, beneran nggak jajan? 👀"
 - **Rekap otomatis.** Trigger tiap Senin pagi dan tanggal 1: evaluasi minggu lalu atau bulan lalu dikirim tanpa diminta.
-- **Transfer antar dompet.** `transfer 500rb bca ke gopay` dicatat sebagai keluar dan masuk sekaligus, tanpa dihitung sebagai pengeluaran.
 - **Transaksi rutin.** Tagihan bulanan (kos, listrik, langganan) dicatat otomatis dan diingatkan H-1.
 - **Target tabungan.** "Nabung HP 3 juta sampai Maret" dengan progress dan saran nominal per minggu.
 - **Hutang/piutang.** "Andi pinjam 100rb" lalu diingatkan sampai lunas.

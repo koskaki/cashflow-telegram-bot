@@ -71,6 +71,7 @@ function hapusBarisTes_() {
   for (var r = data.length - 1; r >= 1; r--) {
     if (String(data[r][8]) === "TES") sheet.deleteRow(r + 1);
   }
+  resetBaris_();
 }
 
 function bytes_(s) {
@@ -125,6 +126,116 @@ function tesBatch2Sheet() {
     simpanBaris_(tgl, "Masuk", "Cash", 50000, "Tes", "tesBatch2", "TES", "", "Penguji");
     simpanBaris_(tgl, "Keluar", "Cash", 20000, "Tes", "tesBatch2", "TES", "", "Penguji");
     cek_("selisih = masuk - keluar", getRekapPeriodeEvaluasi_("TES", "bulanlalu").selisih === 30000);
+  } finally {
+    hapusBarisTes_();
+  }
+  selesai_();
+}
+
+// Batch 3: tidak menulis ke sheet.
+function tesBatch3() {
+  // Semua perintah & tombol lama masih punya rute.
+  var perintahLama = ["/ringkasanhariini", "/hariini", "/ringkasanmingguini", "/mingguini", "/ringkasanbulanini", "/bulanini",
+    "/detailhariini", "/detailmingguini", "/detailbulanini", "btn_ringkasan_hariini", "btn_ringkasan_mingguini",
+    "btn_ringkasan_bulanini", "btn_ringkasan_semua", "btn_detail_hariini", "btn_detail_mingguini", "btn_detail_bulanini"];
+  cek_("rute laporan lengkap", perintahLama.every(function (c) { return !!RUTE_LAPORAN[c]; }));
+  var evaluasiLama = ["btn_eval_kemarin", "btn_eval_minggulalu", "btn_eval_bulanlalu", "btn_evaluasi_ai",
+    "/evaluasikemarin", "/evaluasimingguini", "/evaluasiminggulalu", "/evaluasibulanlalu"];
+  cek_("rute evaluasi lengkap", evaluasiLama.every(function (c) { return !!LABEL_EVALUASI[RUTE_EVALUASI[c]]; }));
+
+  // Rentang evaluasi. Rabu 2 Des 2026.
+  var rabu = new Date(2026, 11, 2, 10);
+  var k = rentangEvaluasi_("kemarin", rabu);
+  cek_("kemarin = 1 Des", k.awal.getDate() === 1 && k.akhir.getDate() === 1 && k.awal.getMonth() === 11);
+  var m = rentangEvaluasi_("minggulalu", rabu);
+  cek_("minggu lalu = Senin 23 Nov s/d Minggu 29 Nov", m.awal.getDate() === 23 && m.awal.getDay() === 1 && m.akhir.getDate() === 29);
+  var mingguSore = rentangEvaluasi_("minggulalu", new Date(2026, 11, 6, 20)); // hari Minggu
+  cek_("dari hari Minggu: minggu lalu = 23-29 Nov", mingguSore.awal.getDate() === 23 && mingguSore.akhir.getDate() === 29);
+  var b = rentangEvaluasi_("bulanlalu", new Date(2026, 0, 15));
+  cek_("bulan lalu dari Januari = Desember tahun lalu", b.awal.getFullYear() === 2025 && b.awal.getMonth() === 11 && b.akhir.getDate() === 31);
+
+  cek_("isAdmin_ admin", isAdmin_({ Role: "Admin" }));
+  cek_("isAdmin_ user", !isAdmin_({ Role: "user" }) && !isAdmin_(null));
+
+  // Hitung per dompet + tabel.
+  var rows = [
+    { jenis: "masuk", nominal: 100000, dompet: "bca" },
+    { jenis: "keluar", nominal: 25000, dompet: "BCA" },
+    { jenis: "keluar", nominal: 5000, dompet: "cash" }
+  ];
+  var h = hitungPerDompet_(rows);
+  cek_("total per dompet", h.masuk === 100000 && h.keluar === 30000 && h.perDompet.BCA.keluar === 25000 && h.perDompet.Cash.keluar === 5000);
+  cek_("baris detail pakai token", barisDetail_({ jenis: "keluar", nominal: 5000, dompet: "cash", kategori: "Jajan", detail: "Cilok", token: "AB12C", tanggalRaw: "01/12/2026" }, "").indexOf("<code>AB12C</code>") !== -1);
+  selesai_();
+}
+
+// Pindah dompet: fungsi murni.
+function tesPindahDompet() {
+  cek_("nominal 25rb", parseNominal_("25rb") === 25000);
+  cek_("nominal 1,5jt", parseNominal_("1,5jt") === 1500000);
+  cek_("nominal 1.500rb", parseNominal_("1.500rb") === 1500000);
+  cek_("nominal 50.000", parseNominal_("50.000") === 50000);
+  cek_("nominal Rp20k", parseNominal_("Rp20k") === 20000);
+  cek_("bukan nominal", parseNominal_("bca") === 0 && parseNominal_("") === 0);
+  cek_("parser sebaris pakai rb", parseInputTransaction_("keluar 25rb cash makan").Uang === "25000");
+
+  var dompet = ["Cash", "BCA", "Jago"];
+  var p = function (t) { return parsePindahDompet_(t, dompet); };
+  var sama = function (h, n, dari, ke, biaya) { return !!h && h.nominal === n && h.dari === dari && h.ke === ke && h.biaya === (biaya || 0); };
+
+  cek_("transfer bca ke gopay", sama(p("transfer 500rb bca ke gopay"), 500000, "BCA", "Gopay"));
+  cek_("tf dari jago ke bri", sama(p("tf 100k dari jago ke bri"), 100000, "Jago", "BRI"));
+  cek_("Transfer Rp 500 ribu", sama(p("Transfer Rp 500 ribu dari BCA ke Jago"), 500000, "BCA", "Jago"));
+  cek_("tarik tunai", sama(p("tarik tunai 200rb bri"), 200000, "BRI", "Cash"));
+  cek_("setor ke bca", sama(p("setor 300rb ke bca"), 300000, "Cash", "BCA"));
+  cek_("topup + admin", sama(p("topup gopay 50rb dari bca admin 1000"), 50000, "BCA", "Gopay", 1000));
+  cek_("biaya admin 2.500", sama(p("tf 1jt bca ke bri biaya admin 2.500"), 1000000, "BCA", "BRI", 2500));
+  cek_("dompet milik user dikenali", sama(parsePindahDompet_("transfer 100rb bca ke tabunganku", ["Tabunganku"]), 100000, "BCA", "Tabunganku"));
+
+  cek_("transfer ke orang = bukan pindah dompet", p("transfer 500rb bca ke ibu") === null);
+  cek_("pindah kos = bukan pindah dompet", p("pindah kos bayar 500rb") === null);
+  cek_("tanpa 'ke' = serahkan ke AI", p("tf 100rb bca gopay") === null);
+  cek_("topup game = bukan pindah dompet", p("topup game 50rb dari bca") === null);
+  cek_("tanpa nominal", p("transfer bca ke gopay") === null);
+  cek_("dompet sama", p("transfer 100rb bca ke bca") === null);
+  cek_("tidak diawali kata kunci", p("tadi transfer 100rb bca ke gopay") === null);
+
+  var rows = [
+    { jenis: "keluar", nominal: 500000, dompet: "BCA", pindah: true },
+    { jenis: "masuk", nominal: 500000, dompet: "Gopay", pindah: true },
+    { jenis: "keluar", nominal: 2500, dompet: "BCA", pindah: false },
+    { jenis: "keluar", nominal: 20000, dompet: "Gopay", pindah: false }
+  ];
+  var h = hitungPerDompet_(rows);
+  cek_("total keluar tanpa pindah dompet", h.keluar === 22500 && h.masuk === 0);
+  cek_("saldo per dompet ikut pindah", h.perDompet.BCA.keluar === 502500 && h.perDompet.Gopay.masuk === 500000);
+  cek_("ikon 🔁", barisDetail_({ jenis: "keluar", nominal: 1, dompet: "BCA", pindah: true, token: "X", tanggalRaw: "01/12/2026" }, "").indexOf("🔁") === 0);
+  selesai_();
+}
+
+// Pindah dompet: menulis ke sheet asli dengan ChatID "TES", lalu menghapusnya lagi.
+function tesPindahDompetSheet() {
+  try {
+    var token = simpanPindahDompet_({ nominal: 500000, dari: "BCA", ke: "Gopay", biaya: 2500 }, "TES", "", "Penguji");
+    var baris = getDashboardRows_().filter(function (r) { return r.chatId === "TES"; });
+    cek_("3 baris bertoken sama", baris.length === 3 && baris.every(function (r) { return r.token === token; }));
+    cek_("2 baris pindah dompet + 1 biaya admin", baris.filter(function (r) { return r.pindah; }).length === 2);
+    var total = hitungPerDompet_(baris);
+    cek_("hanya biaya admin dihitung keluar", total.keluar === 2500 && total.masuk === 0);
+
+    // Evaluasi melihat periode lalu, jadi pakai baris bertanggal bulan lalu.
+    var bl = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 15);
+    var tglBl = "15/" + pad2_(bl.getMonth() + 1) + "/" + bl.getFullYear();
+    simpanBaris_(tglBl, "Keluar", "BCA", 100000, KATEGORI_PINDAH, "BCA → Cash", "TES", "", "Penguji");
+    simpanBaris_(tglBl, "Masuk", "Cash", 100000, KATEGORI_PINDAH, "BCA → Cash", "TES", "", "Penguji");
+    simpanBaris_(tglBl, "Keluar", "Cash", 20000, "Makan", "Bakso", "TES", "", "Penguji");
+    var rekap = getRekapPeriodeEvaluasi_("TES", "bulanlalu");
+    cek_("evaluasi tidak menghitung pindah dompet", rekap.pengeluaran === 20000 && rekap.pemasukan === 0);
+
+    var hasil = handleEditTransaksi_("/edit " + token + " keluar 1000 cash", { Role: "user", ChatID: "TES" });
+    cek_("pindah dompet tidak bisa di-edit", hasil.indexOf("tidak bisa di-edit") !== -1);
+    handleHapusTransaksi_("/hapus " + token, { Role: "user", ChatID: "TES" });
+    cek_("hapus token menghapus semua baris", getDashboardRows_().filter(function (r) { return r.token === token; }).length === 0);
   } finally {
     hapusBarisTes_();
   }
