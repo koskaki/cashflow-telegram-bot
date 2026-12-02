@@ -592,3 +592,46 @@ function tesBatch12() {
   cek_("tanpa rutin: tetap jalan", faktaKeuangan_(rows, [], "", new Date(2026, 11, 28), { hari: 28, tgl: 25 }).tagihanRutin.length === 0);
   selesai_();
 }
+
+// Batch 13: rekap otomatis (fungsi murni, data di memori).
+function tesBatch13() {
+  var r = function (tgl, jenis, nominal, kategori, netral) { return { tanggalRaw: tgl, jenis: jenis, nominal: nominal, kategori: kategori, detail: "-", dompet: "Cash", netral: !!netral }; };
+  var rows = [
+    r("24/11/2026", "keluar", 100000, "Makan"),
+    r("01/12/2026", "keluar", 150000, "Makan"), r("02/12/2026", "keluar", 80000, "Kopi"), r("04/12/2026", "masuk", 200000, "Bonus"),
+    r("02/12/2026", "keluar", 500000, "Pindah Dompet", true)
+  ];
+  var senin = new Date(2026, 11, 7, 9);
+  var t = teksRekap_(rows, rentang_("minggulalu", senin), "minggu", [], senin);
+  cek_("rekap mingguan: masuk & keluar tanpa yang netral", t.indexOf("Masuk: Rp 200.000") !== -1 && t.indexOf("Keluar: Rp 230.000") !== -1);
+  cek_("rekap mingguan: dibanding minggu sebelumnya", t.indexOf("Naik Rp 130.000 (+130%)") !== -1);
+  cek_("rekap mingguan: kategori terbesar", t.indexOf("Terbesar: Makan Rp 150.000, Kopi Rp 80.000") !== -1);
+  cek_("periode kosong -> null", teksRekap_(rows, rentang_("minggulalu", new Date(2026, 9, 5)), "minggu", [], new Date(2026, 9, 5)) === null);
+  var b = teksRekap_(rows, rentang_("bulanlalu", new Date(2027, 0, 1)), "bulan", [{ kategori: "Kopi", limit: 50000 }, { kategori: "Makan", limit: 500000 }], new Date(2027, 0, 1));
+  cek_("rekap bulanan: status budget ⚠️/✅", b.indexOf("⚠️ Kopi 160%") !== -1 && b.indexOf("✅ Makan 30%") !== -1);
+  selesai_();
+}
+
+// Batch 14: hutang & piutang (fungsi murni).
+function tesBatch14() {
+  cek_("jatuh tempo boleh di masa depan", tanggalJatuhTempo_("30/12/2099") === "30/12/2099" && tanggalJatuhTempo_("5-1-2027") === "05/01/2027");
+  cek_("jatuh tempo tidak valid -> kosong", tanggalJatuhTempo_("31/02/2027") === "" && tanggalJatuhTempo_("besok") === "");
+  cek_("kode pihak tidak beda huruf besar/kecil, beda jenis beda kode", kodePihak_("piutang", "Andi") === kodePihak_("piutang", "andi") && kodePihak_("piutang", "Andi") !== kodePihak_("hutang", "Andi"));
+
+  var ai = rapikanHasilAi_({ tipe: "hutang", hutang: { aksi: "pinjam", jenis: "piutang", pihak: "andi", nominal: "100rb", dompet: "", jatuh_tempo: "20/12/2026" } }, "Budi");
+  cek_("AI hutang dirapikan", ai.tipe === "hutang" && ai.pihak === "Andi" && ai.nominal === 100000 && ai.jatuhTempo === "20/12/2026" && ai.aksi === "pinjam");
+  cek_("AI hutang tanpa pihak -> tanya", rapikanHasilAi_({ tipe: "hutang", hutang: { aksi: "pinjam", jenis: "piutang", pihak: "", nominal: 1000 } }, "Budi").tipe === "chat");
+  cek_("skema AI punya tipe hutang", SKEMA_PESAN_.properties.tipe.enum.indexOf("hutang") !== -1);
+
+  var hutang = [
+    { jenis: "hutang", pihak: "Budi", sisa: 200000, status: "aktif", jatuhTempo: "15/12/2026" },
+    { jenis: "hutang", pihak: "Eko", sisa: 300000, status: "aktif", jatuhTempo: "05/01/2027" },
+    { jenis: "hutang", pihak: "Lunas", sisa: 0, status: "lunas", jatuhTempo: "12/12/2026" },
+    { jenis: "piutang", pihak: "Andi", sisa: 50000, status: "aktif", jatuhTempo: "12/12/2026" },
+    { jenis: "hutang", pihak: "Tanpa", sisa: 10000, status: "aktif", jatuhTempo: "" }
+  ];
+  var t = hutangSampai_(hutang, new Date(2026, 11, 10), 15);
+  cek_("konsultasi: hanya hutang aktif yang jatuh tempo sebelum gajian", t.length === 1 && t[0].nama === "Hutang ke Budi" && t[0].nominal === 200000);
+  cek_("kategori pinjam-meminjam netral & bukan nama 'Hutang'", KATEGORI_PINJAMAN === "Pinjam-Meminjam");
+  selesai_();
+}

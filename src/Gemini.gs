@@ -197,7 +197,7 @@ var SKEMA_TX_ = {
 var SKEMA_PESAN_ = {
   type: "OBJECT",
   properties: {
-    tipe: { type: "STRING", enum: ["transaksi", "transfer", "ubah", "cari", "konsultasi", "chat"] },
+    tipe: { type: "STRING", enum: ["transaksi", "transfer", "ubah", "cari", "konsultasi", "hutang", "chat"] },
     transaksi: { type: "ARRAY", items: SKEMA_TX_ },
     transfer: {
       type: "OBJECT",
@@ -205,6 +205,13 @@ var SKEMA_PESAN_ = {
     },
     ubah: SKEMA_TX_,
     cari: { type: "OBJECT", properties: { kata: { type: "STRING" }, periode: { type: "STRING" } } },
+    hutang: {
+      type: "OBJECT",
+      properties: {
+        aksi: { type: "STRING", enum: ["pinjam", "bayar"] }, jenis: { type: "STRING", enum: ["hutang", "piutang"] },
+        pihak: { type: "STRING" }, nominal: { type: "NUMBER" }, dompet: { type: "STRING" }, jatuh_tempo: { type: "STRING" }, catatan: { type: "STRING" }
+      }
+    },
     konsultasi: {
       type: "OBJECT",
       properties: { barang: { type: "STRING" }, harga: { type: "NUMBER" }, kategori: { type: "STRING" }, rutin: { type: "BOOLEAN" } }
@@ -220,6 +227,7 @@ var SKEMA_PESAN_ = {
 //   { tipe: "ubah", ubah: { field yang berubah saja } }
 //   { tipe: "cari", kata, periode }
 //   { tipe: "konsultasi", barang, harga (0 = belum disebut), kategori, rutin }
+//   { tipe: "hutang", aksi, jenis, pihak, nominal, dompet, jatuhTempo, catatan }
 //   { tipe: "chat", pesan }
 // konteksBalasan: ringkasan transaksi yang di-reply user (boleh kosong).
 function prosesPesanDenganGemini_(userText, user, konteksBalasan) {
@@ -247,6 +255,12 @@ function prosesPesanDenganGemini_(userText, user, konteksBalasan) {
       "('kemarin habis makan berapa?', 'bulan ini jajan kopi berapa kali?', 'gaji bulan lalu masuk berapa'). " +
       "kata = SATU kata kunci kategori/barang dalam bentuk dasar (mis. 'makan', 'kopi', 'gaji'); " +
       "periode salah satu: hariini, kemarin, mingguini, minggulalu, bulanini, bulanlalu, dd-MM-yyyy, atau MM-yyyy (default bulanini).\n" +
+      "- hutang: pinjam-meminjam uang dengan ORANG LAIN (bukan dompet sendiri). aksi 'pinjam' atau 'bayar'. " +
+      "jenis 'piutang' jika orang lain meminjam dari user atau membayar ke user ('Andi pinjam 100rb cash', 'Andi bayar 50rb'); " +
+      "jenis 'hutang' jika user meminjam dari orang lain atau membayar ke orang itu ('pinjam ke Budi 200rb masuk bca', 'bayar hutang Budi 100rb'). " +
+      "pihak = nama orangnya; dompet = dompet yang disebut (kosong jika tidak disebut); " +
+      "jatuh_tempo dd/MM/yyyy jika disebut ('bayar tgl 30' = tanggal 30 terdekat ke depan), selain itu kosong. " +
+      "Memberi uang/hadiah/transfer biasa ke orang lain tanpa kata pinjam/hutang adalah transaksi Keluar, bukan hutang.\n" +
       "- konsultasi: user minta pendapat apakah sebaiknya membeli/berlangganan/mengeluarkan uang untuk sesuatu " +
       "('aku beli sepatu 800rb nggak ya?', 'boleh langganan netflix 54rb sebulan?', 'weekend mau staycation 1,5jt aman nggak?'). " +
       "barang singkat; harga angka rupiah (0 jika tidak disebut); kategori seperti kategori transaksi; rutin true jika langganan/bulanan. " +
@@ -301,6 +315,18 @@ function rapikanHasilAi_(r, namaUser) {
     if (r.ubah.kategori) u.kategori = r.ubah.kategori;
     if (r.ubah.detail) u.detail = r.ubah.detail;
     if (Object.keys(u).length) return { tipe: "ubah", ubah: u };
+  }
+
+  if (r.tipe === "hutang" && r.hutang) {
+    var h = r.hutang;
+    var hut = { tipe: "hutang", aksi: h.aksi === "bayar" ? "bayar" : "pinjam", jenis: h.jenis === "hutang" ? "hutang" : "piutang",
+                pihak: String(h.pihak || "").trim(), nominal: parseNominal_(h.nominal), dompet: h.dompet || "",
+                jatuhTempo: tanggalJatuhTempo_(h.jatuh_tempo), catatan: h.catatan || "" };
+    if (hut.pihak && hut.nominal > 0) {
+      hut.pihak = hut.pihak.charAt(0).toUpperCase() + hut.pihak.slice(1);
+      return hut;
+    }
+    return { tipe: "chat", pesan: "Pinjam-meminjamnya dengan siapa dan berapa ya? Contoh: Andi pinjam 100rb cash" };
   }
 
   if (r.tipe === "konsultasi" && r.konsultasi && r.konsultasi.barang) {

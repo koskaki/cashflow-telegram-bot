@@ -72,7 +72,7 @@ function barisDetail_(r, tambahan) {
   var tglShort = r.tanggalRaw ? r.tanggalRaw.substring(0, 5) : "";
   var kodeTx = r.token || r.id; // baris lama mungkin belum punya token
 
-  return (r.pindah ? "🔁" : r.netral ? "⚖️" : r.jenis === "masuk" ? "🟢" : "🔴") + " <b>" + esc_(judulItem) + "</b>: Rp " + rp_(r.nominal) + "\n" +
+  return (r.pindah ? "🔁" : r.kategori === KATEGORI_PINJAMAN ? "🤝" : r.netral ? "⚖️" : r.jenis === "masuk" ? "🟢" : "🔴") + " <b>" + esc_(judulItem) + "</b>: Rp " + rp_(r.nominal) + "\n" +
     "   └ 🏷️ <code>" + esc_(kodeTx) + "</code> • <i>" + tglShort + " • " +
     esc_(normalizeDompet_(r.dompet) + " • " + (r.kategori || "Umum") + (tambahan || "")) + "</i>";
 }
@@ -492,4 +492,82 @@ function perintahCari_(ctx, msgText) {
     return sendMessage(ctx.chatId, "Mau cari apa? Contoh:\n<code>/cari makan kemarin</code>\n<code>/cari kopi mingguini</code>\n<code>/cari bensin 11-2026</code>\n\nAtau tanya aja: <i>\"bulan ini habis jajan berapa?\"</i>");
   }
   cariTransaksi_(ctx, kata.join(" "), periode);
+}
+
+// ==========================================
+// REKAP OTOMATIS (Senin: minggu lalu, tanggal 1: bulan lalu)
+// ==========================================
+
+// Teks rekap satu periode (tanpa kalimat evaluasi AI), atau null jika periode kosong.
+// rows: transaksi milik user; budgets: untuk rekap bulanan (boleh kosong untuk mingguan).
+function teksRekap_(rows, r, jenis, budgets, now) {
+  var h = hitungPeriode_(rows, "", r);
+  if (!h.list.length) return null;
+  var sblm = hitungPeriode_(rows, "", periodeSebelumnya_(r));
+
+  var perKat = {};
+  h.list.forEach(function (x) { if (x.jenis === "keluar") perKat[x.kategori] = (perKat[x.kategori] || 0) + x.nominal; });
+  var top = Object.keys(perKat).sort(function (a, b) { return perKat[b] - perKat[a]; }).slice(0, 3);
+
+  var teks = "📅 <b>Rekap " + (jenis === "minggu" ? "minggu" : "bulan") + " lalu</b>\n<i>" + r.label + "</i>\n\n" +
+    "📥 Masuk: Rp " + rp_(h.masuk) + "\n" +
+    "📤 Keluar: Rp " + rp_(h.keluar) + "\n" +
+    "   " + komentarSelisih_(h.keluar, sblm.keluar, "keluar") + " dari " + jenis + " sebelumnya\n" +
+    (top.length ? "🏷️ Terbesar: " + top.map(function (k) { return esc_(k) + " Rp " + rp_(perKat[k]); }).join(", ") + "\n" : "");
+
+  var streak = hitungStreak_(rows, now).hari;
+  if (streak >= 2) teks += "🔥 Streak mencatat: " + streak + " hari\n";
+
+  if (jenis === "bulan" && budgets && budgets.length) {
+    teks += "💰 Budget: " + budgets.map(function (b) {
+      var persen = Math.round(hitungPeriode_(rows, b.kategori, r).keluar / b.limit * 100);
+      return (persen > 100 ? "⚠️ " : "✅ ") + esc_(b.kategori) + " " + persen + "%";
+    }).join(" • ") + "\n";
+  }
+  return teks;
+}
+
+// 1-2 kalimat evaluasi Meri untuk rekap. Gagal -> "" (rekap tetap terkirim tanpa evaluasi).
+function evaluasiSingkat_(user, teksRekap) {
+  var hasil = gemini_([{ text: personaMeri_(user) + "\nBerikut rekap keuangan user:\n" + teksPolos_(teksRekap) +
+    "\nTulis 1-2 kalimat komentar singkat (apresiasi jika hemat, atau satu saran jika boros). Hanya pakai angka dari rekap. Tanpa markdown." }],
+    { temperature: 0.6, maxOutputTokens: 120 });
+  return hasil.error || !hasil.teks ? "" : "\n💬 <i>" + esc_(hasil.teks) + "</i>";
+}
+
+// Dijalankan tugasPagi(): Senin -> rekap minggu lalu; tanggal 1 -> rekap bulan lalu. /rekap off -> dilewati.
+function kirimRekapOtomatis_(now) {
+  var periode = [];
+  if (now.getDay() === 1) periode.push(["minggulalu", "minggu"]);
+  if (now.getDate() === 1) periode.push(["bulanlalu", "bulan"]);
+  if (!periode.length) return;
+
+  var semua = getDashboardRows_();
+  var users = getUsersSheet_().getDataRange().getValues();
+  for (var i = HEADER_ROWS.Users; i < users.length; i++) {
+    var chatId = String(users[i][1]).replace(/^'/, "").trim();
+    if (!chatId || String(users[i][8] || "").toLowerCase() === "off") continue;
+    var user = { ChatID: chatId, Nama: users[i][2], TglGajian: users[i][5] };
+    var rows = semua.filter(function (r) { return r.chatId === chatId; });
+    periode.forEach(function (p) {
+      var r = rentang_(p[0], now);
+      var teks = teksRekap_(rows, r, p[1], p[1] === "bulan" ? bacaBudget_(chatId) : [], now);
+      if (!teks) return;
+      var bulan = pad2_(r.awal.getMonth() + 1) + "-" + r.awal.getFullYear();
+      var kb = p[1] === "bulan"
+        ? [[{ text: "📝 Detail bulan lalu", callback_data: "rkpd_" + bulan }, { text: "💡 Evaluasi lengkap", callback_data: "btn_eval_bulanlalu" }]]
+        : [TOMBOL_MENU_];
+      sendMessageWithKeyboard(chatId, teks + evaluasiSingkat_(user, teks), kb);
+    });
+  }
+}
+
+function aturRekap_(ctx, arg) {
+  var nilai = String(arg || "").toLowerCase();
+  if (nilai !== "on" && nilai !== "off") {
+    return "Rekap otomatis (Senin & tanggal 1) sekarang <b>" + (String(ctx.user.Rekap).toLowerCase() === "off" ? "mati" : "nyala") + "</b>. " +
+      "Atur dengan <code>/rekap on</code> atau <code>/rekap off</code>.";
+  }
+  aturKolomUser_(ctx, 9, "Rekap", nilai);
+  return nilai === "off" ? "Oke, rekap otomatis aku matikan 🤐" : "Sip, tiap Senin dan tanggal 1 aku kirim rekap ya 📅";
 }

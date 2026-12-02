@@ -122,7 +122,7 @@ function kirimMenu_(ctx) {
     [{ text: "📊 Ringkasan", callback_data: "menu_ringkasan" }, { text: "📝 Detail", callback_data: "menu_detail" }],
     [{ text: "💡 Evaluasi Meri", callback_data: "menu_evaluasi" }, { text: "💼 Saldo & Total", callback_data: "btn_ringkasan_semua" }],
     [{ text: "🔍 Cari", callback_data: "menu_cari" }, { text: "💰 Budget", callback_data: "menu_budget" }, { text: "🔁 Rutin", callback_data: "menu_rutin" }],
-    [{ text: "📥 Unduh CSV", callback_data: "btn_ekspor_file" }, { text: "❓ Panduan", callback_data: "btn_cara_input" }]
+    [{ text: "🤝 Hutang", callback_data: "menu_hutang" }, { text: "📥 Unduh CSV", callback_data: "btn_ekspor_file" }, { text: "❓ Panduan", callback_data: "btn_cara_input" }]
   ];
   if (isAdmin_(ctx.user)) keyboard.push([{ text: "👥 Kelola Pengguna", callback_data: "btn_users_list" }]);
   var streak = hitungStreak_(milik_(getDashboardRows_(), ctx.user, false), new Date()).hari;
@@ -169,9 +169,11 @@ function pasangDaftarPerintah() {
     { command: "saldo", description: "Lihat/samakan saldo dompet (mis. /saldo bca 2,5jt)" },
     { command: "budget", description: "Lihat/atur budget (mis. /budget makan 1,5jt)" },
     { command: "rutin", description: "Tagihan & gaji bulanan (mis. /rutin kos 1,5jt bca tgl 1)" },
+    { command: "hutang", description: "Daftar hutang & piutang yang belum lunas" },
     { command: "cerewet", description: "Atur komentar Meri: off / normal / bawel" },
     { command: "gajian", description: "Atur tanggal gajian (mis. /gajian 25)" },
     { command: "pengingat", description: "Pengingat malam kalau belum mencatat: on / off" },
+    { command: "rekap", description: "Rekap otomatis Senin & tanggal 1: on / off" },
     { command: "hapus", description: "Hapus transaksi (/hapus TOKEN)" },
     { command: "edit", description: "Ubah transaksi (/edit TOKEN ...)" },
     { command: "nama", description: "Ganti nama panggilan (mis. /nama Budi)" },
@@ -206,9 +208,10 @@ function sendCaraInput(ctx) {
     "<code>/rutin kos 1,5jt bca tgl 1</code> → tagihan bulanan: aku ingatkan H-1 dan tanya di hari H\n\n" +
     "8️⃣ <b>Tanya Meri sebelum beli:</b>\n" +
     "<i>\"aku beli sepatu 800rb nggak ya?\"</i> → aku hitung uang amanmu sampai gajian: gas, tunda, atau jangan\n\n" +
+    "🤝 <b>Hutang & piutang:</b> <i>\"Andi pinjam 100rb cash\"</i>, <i>\"pinjam ke Budi 200rb masuk bca, bayar tgl 30\"</i>, <i>\"Andi bayar 50rb\"</i> → lihat di /hutang\n\n" +
     "9️⃣ <b>Saldo:</b> <code>/saldo</code> lihat saldo tiap dompet; <code>/saldo bca 2,5jt</code> samakan dengan saldo asli (bukan pemasukan/pengeluaran)\n\n" +
     "🔟 <b>Akun:</b> <code>/nama Budi</code> ganti nama panggilan; ganti akun Telegram? ketik /pindahakun di akun lama lalu <code>/klaim KODE</code> di akun baru\n\n" +
-    "📌 <b>Lainnya:</b> <code>/gajian 25</code>, <code>/pengingat on|off</code> (pengingat malam), <code>/ekspor</code>, /menu";
+    "📌 <b>Lainnya:</b> <code>/gajian 25</code>, <code>/pengingat on|off</code> (pengingat malam), <code>/rekap on|off</code> (rekap Senin & tanggal 1), <code>/ekspor</code>, /menu";
   tampilkan_(ctx, msg, ctx.messageId ? [TOMBOL_MENU_] : null);
 }
 

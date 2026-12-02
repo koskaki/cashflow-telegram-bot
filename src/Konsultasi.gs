@@ -13,7 +13,8 @@ var JUDUL_VONIS_ = {
 // rows: transaksi milik user; budgets: hasil bacaBudget_; kategori: kategori barang;
 // gajian: hasil hariKeGajian_ ({ hari, tgl }) -> sisa hari sampai gajian, atau sampai akhir bulan jika tgl null.
 // rutin: hasil bacaRutin_ (boleh kosong) -> tagihan sebelum gajian ditambahkan ke kebutuhan.
-function faktaKeuangan_(rows, budgets, kategori, now, gajian, rutin) {
+// hutang: hasil bacaHutang_ (boleh kosong) -> hutang yang jatuh tempo sebelum gajian juga ditambahkan ke kebutuhan.
+function faktaKeuangan_(rows, budgets, kategori, now, gajian, rutin, hutang) {
   var y = now.getFullYear(), m = now.getMonth(), hari = now.getDate();
   var perDompet = hitungPerDompet_(rows).perDompet;
   var saldo = totalSaldo_(perDompet);
@@ -34,7 +35,7 @@ function faktaKeuangan_(rows, budgets, kategori, now, gajian, rutin) {
   var hariData = bulanLalu.reduce(function (a, b) { return a + b.hari; }, hari);
   var keluarData = bulanLalu.reduce(function (a, b) { return a + keluarBiasa(b.h.list); }, keluarBiasa(ini.list));
   var lajuHarian = hariData >= 7 ? Math.round(keluarData / hariData) : 0;
-  var tagihanRutin = tagihanSampai_(rutin, now, gajian.hari);
+  var tagihanRutin = tagihanSampai_(rutin, now, gajian.hari).concat(hutangSampai_(hutang, now, gajian.hari)); // termasuk hutang jatuh tempo
   var kebutuhan = lajuHarian * gajian.hari + tagihanRutin.reduce(function (a, t) { return a + t.nominal; }, 0);
 
   // Kategori pengeluaran terbesar bulan ini.
@@ -136,7 +137,7 @@ function tulisKonsultasi_(user, k, f, v) {
 function kirimKonsultasi_(ctx, k) {
   ketik_(ctx.chatId);
   var now = new Date();
-  var f = faktaKeuangan_(milik_(getDashboardRows_(), ctx.user, false), bacaBudget_(ctx.chatId), k.kategori, now, hariKeGajian_(ctx.user, now), bacaRutin_(ctx.chatId));
+  var f = faktaKeuangan_(milik_(getDashboardRows_(), ctx.user, false), bacaBudget_(ctx.chatId), k.kategori, now, hariKeGajian_(ctx.user, now), bacaRutin_(ctx.chatId), bacaHutang_(ctx.chatId));
   f.harga = Number(k.harga);
   var v = vonis_(f);
   // Saldo tercatat belum pernah disamakan / minus: angkanya mungkin beda dengan saldo asli.
@@ -198,13 +199,15 @@ function tombolIngatkan_(ctx, sid) {
 // PEMICU HARIAN
 // ==========================================
 
-// Dijalankan pemicu pagi (pasang sekali lewat pasangPemicuHarian): pengingat konsultasi + transaksi rutin.
+// Dijalankan pemicu pagi (pasang sekali lewat pasangPemicuHarian): pengingat konsultasi, transaksi rutin, rekap otomatis.
 function tugasPagi() {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     kirimPengingatKonsultasi_();
     prosesRutinHarian_(new Date());
+    kirimRekapOtomatis_(new Date());
+    prosesHutangHarian_(new Date());
   } finally {
     lock.releaseLock();
   }

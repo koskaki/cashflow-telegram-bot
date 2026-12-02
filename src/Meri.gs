@@ -162,10 +162,15 @@ function aturPengingat_(ctx, arg) {
     return "Pengingat malam sekarang <b>" + (String(ctx.user.Pengingat).toLowerCase() === "off" ? "mati" : "nyala") + "</b>. " +
       "Atur dengan <code>/pengingat on</code> atau <code>/pengingat off</code>.";
   }
-  var sheet = getUsersSheet_();
-  if (!String(sheet.getRange(1, 8).getValue()).trim()) sheet.getRange(1, 8).setValue("Pengingat");
-  sheet.getRange(ctx.user.rowIndex, 8).setValue(nilai);
+  aturKolomUser_(ctx, 8, "Pengingat", nilai);
   return nilai === "off" ? "Oke, aku nggak ngingetin tiap malam lagi 🤐" : "Sip, aku ingetin tiap malam kalau kamu belum catat ya 🌙";
+}
+
+// Simpan pengaturan user di kolom sheet Users (header kolom dibuat otomatis jika masih kosong).
+function aturKolomUser_(ctx, kolom, header, nilai) {
+  var sheet = getUsersSheet_();
+  if (!String(sheet.getRange(1, kolom).getValue()).trim()) sheet.getRange(1, kolom).setValue(header);
+  sheet.getRange(ctx.user.rowIndex, kolom).setValue(nilai);
 }
 
 // ==========================================
@@ -211,9 +216,7 @@ function aturGajian_(ctx, arg) {
     return "Gajianmu tiap tanggal berapa? Contoh: <code>/gajian 25</code>" +
       (sekarang ? "\n\nSekarang aku pakai tanggal <b>" + sekarang + "</b>" + (ctx.user.TglGajian ? "." : " (tebakanku dari pemasukan terbesar bulan lalu).") : "");
   }
-  var sheet = getUsersSheet_();
-  if (!String(sheet.getRange(1, 6).getValue()).trim()) sheet.getRange(1, 6).setValue("TglGajian");
-  sheet.getRange(ctx.user.rowIndex, 6).setValue(tgl);
+  aturKolomUser_(ctx, 6, "TglGajian", tgl);
   return "Sip, aku ingat ya: gajianmu tiap tanggal <b>" + tgl + "</b> 💰";
 }
 
@@ -478,9 +481,7 @@ function aturCerewet_(ctx, arg) {
       "<code>/cerewet normal</code> — budget + kenaikan besar\n" +
       "<code>/cerewet bawel</code> — semua komentar, termasuk pujian 😄";
   }
-  var sheet = getUsersSheet_();
-  if (!String(sheet.getRange(1, 7).getValue()).trim()) sheet.getRange(1, 7).setValue("Cerewet");
-  sheet.getRange(ctx.user.rowIndex, 7).setValue(level);
+  aturKolomUser_(ctx, 7, "Cerewet", level);
   return { off: "Oke, aku diam dulu 🤐 Peringatan dobel & saldo minus tetap aku kasih ya.",
            normal: "Sip, aku komentar seperlunya aja 😊",
            bawel: "Siap, aku bakal cerewet! 😄" }[level];

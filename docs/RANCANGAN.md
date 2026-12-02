@@ -647,7 +647,7 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 13 — Rekap Otomatis Mingguan & Bulanan 🟢
+### Batch 13 — Rekap Otomatis Mingguan & Bulanan 🟢 (sudah dikerjakan)
 
 **Tujuan:** user mendapat ringkasan tanpa harus meminta.
 
@@ -658,12 +658,17 @@ Target: minimal 10 dari 12 kasus benar.
   - Periode tanpa transaksi → tidak dikirim.
 - **`/rekap on|off`** (default on), kolom I `Users` (header otomatis).
 
-**File:** `Meri.gs` atau `Report.gs` (`kirimRekapOtomatis_`), `Konsultasi.gs` (`tugasPagi`), `Main.gs` (`/rekap`), `Tes.gs`.
+**Catatan implementasi**
+- Angka rekap memakai `hitungPeriode_` (sama dengan `/ringkasan`): transaksi netral (pindah dompet, penyesuaian saldo, pinjam-meminjam) tidak ikut.
+- Kalimat evaluasi memakai prompt pendek sendiri (`evaluasiSingkat_`, 1–2 kalimat), bukan evaluasi lengkap; jika AI gagal, rekap tetap terkirim tanpa evaluasi.
+- Tombol `📝 Detail bulan lalu` membawa bulannya (`rkpd_MM-YYYY`), jadi tetap benar walau ditekan di bulan berikutnya.
+- Pengaturan per user (`/gajian`, `/cerewet`, `/pengingat`, `/rekap`) sekarang memakai satu helper `aturKolomUser_`.
+
+**File:** `Report.gs` (`teksRekap_`, `evaluasiSingkat_`, `kirimRekapOtomatis_`, `aturRekap_`), `Konsultasi.gs` (`tugasPagi`), `Meri.gs` (`aturKolomUser_`), `Database.gs` (kolom `Rekap`), `Main.gs` (`/rekap`, tombol), `TelegramAPI.gs` (perintah, panduan), `Tes.gs`.
 
 **Tes otomatis**
-- Senin → rekap minggu lalu; hari lain → tidak. Tanggal 1 → rekap bulan lalu (Januari → Desember tahun lalu).
-- Angka rekap sama dengan `/ringkasan` periode yang sama.
-- `/rekap off` dan periode kosong → tidak dikirim. Gemini gagal → rekap tetap terkirim tanpa evaluasi.
+- `tesBatch13()`: masuk/keluar tanpa yang netral, pembanding minggu sebelumnya, kategori terbesar, periode kosong, status budget bulanan.
+- Simulasi di Node (17 skenario): Senin → rekap mingguan (angka, pembanding, kategori, evaluasi, tombol), `/rekap off`, periode kosong, hari biasa, tanggal 1 → bulanan + budget + tombol detail/evaluasi, Gemini gagal, `/rekap` on/off/status, Senin tanggal 1 → dua rekap.
 
 **Tes manual**
 - [ ] Senin pagi menerima rekap minggu lalu; angkanya cocok dengan `/ringkasan` minggu lalu.
@@ -673,7 +678,7 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 14 — Hutang & Piutang 🟢
+### Batch 14 — Hutang & Piutang 🟢 (sudah dikerjakan)
 
 **Tujuan:** mencatat uang yang dipinjam/dipinjamkan, mengingatkan sampai lunas, tanpa merusak laporan pemasukan/pengeluaran.
 
@@ -688,13 +693,19 @@ Target: minimal 10 dari 12 kasus benar.
 - **Pengingat** (oleh `tugasPagi()`): H-1 dan hari H jatuh tempo; piutang tanpa jatuh tempo diingatkan setiap 2 minggu.
 - **Konsultasi:** hutang yang jatuh tempo sebelum gajian ditambahkan ke kebutuhan.
 
-**File:** `Hutang.gs` (baru), `Database.gs` (sheet `Hutang`, kategori netral), `Gemini.gs` (tipe `hutang`), `Konsultasi.gs`, `Main.gs`, `Tes.gs`.
+**Perubahan dari rancangan**
+- Kategori netral di sheet Transaksi adalah **`Pinjam-Meminjam`** (satu kategori, ikon 🤝), bukan `Hutang`/`Piutang`: supaya kategori pengeluaran lama bernama "Hutang" tidak tiba-tiba ikut menjadi netral.
+- Sheet `Hutang` ditambah kolom **`Dompet`** (dipakai tombol ✅ Lunas dan pembayaran tanpa dompet).
+- Transaksi pinjam-meminjam **tidak bisa** di-`/hapus`/`/edit`/ganti dompet/ubah lewat AI (diarahkan ke `/hutang`), supaya sheet Hutang & Transaksi tetap sama. Pinjaman yang salah catat (belum ada pembayaran) bisa dibatalkan dengan tombol **🗑️ Batalkan** di pesan pinjaman: baris Hutang + transaksinya dihapus. Token transaksi pinjaman = ID hutang.
+- Pembayaran dibagi ke pinjaman tertua dulu; bayar melebihi sisa ditolak (lunasi lewat ✅ Lunas).
+- Hutang tanpa jatuh tempo tidak diingatkan (hanya piutang tanpa jatuh tempo, tiap 14 hari sejak tanggal pinjam).
+
+**File:** `Hutang.gs` (baru), `Config.gs` (`SHEET_HUTANG`), `Database.gs` (sheet `Hutang`, `KATEGORI_PINJAMAN` netral), `Gemini.gs` (tipe `hutang`), `Konsultasi.gs` (kebutuhan + `tugasPagi`), `Main.gs` (`/hutang`, tombol, penjaga hapus/edit), `Report.gs` (ikon 🤝), `TelegramAPI.gs` (menu, perintah, panduan), `Tes.gs`.
 
 **Tes otomatis**
-- Piutang/hutang mengubah saldo dompet, tetapi total masuk/keluar & evaluasi tidak berubah.
-- Bayar sebagian → sisa berkurang; bayar lebih dari sisa → ditolak/ditanya; lunas → status berubah, tidak diingatkan lagi.
-- Pengingat H-1/hari H; piutang tanpa jatuh tempo setiap 2 minggu.
-- Konsultasi menghitung hutang jatuh tempo sebelum gajian.
+- `tesBatch14()`: jatuh tempo masa depan/tidak valid, kode pihak, hasil AI dirapikan/ditanya, skema, hutang sebelum gajian untuk konsultasi, nama kategori netral.
+- Simulasi di Node (28 skenario): piutang & hutang (baris Hutang, transaksi netral, saldo, total keluar tetap, ikon 🤝), pinjam kedua + total per pihak, bayar tertua dulu, bayar melebihi sisa, bayar tanpa catatan, `/hutang` + tombol 💸/✅ Lunas, `/hapus` & `/edit` ditolak, 🗑️ Batalkan (berhasil & ditolak setelah dibayar), AI tidak lengkap, konsultasi menghitung hutang, pengingat H-1/hari H, piutang tanpa jatuh tempo (13 vs 14 hari), tombol menu.
+- Regresi: isi sheet skenario lama sama.
 
 **Tes manual**
 - [ ] "Andi pinjam 100rb cash" → `/hutang` menampilkan piutang Andi; saldo Cash turun, `/ringkasan` total keluar tidak berubah.

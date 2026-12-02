@@ -111,6 +111,10 @@ function prosesTombol_(ctx, data) {
   if (data === "menu_cari") return tampilkan_(ctx, TEKS_BANTUAN_CARI_, [TOMBOL_MENU_]);
   if (data === "menu_budget") return kirimBudget_(ctx, "");
   if (data === "menu_rutin") return kirimRutin_(ctx, "");
+  if (data === "menu_hutang") return kirimHutang_(ctx, "");
+  if (data.indexOf("hbtl_") === 0) return batalkanHutang_(ctx, id);
+  if (data.indexOf("hbyr_") === 0 || data.indexOf("hlns_") === 0) return tombolHutang_(ctx, data.substring(1, 4), id);
+  if (data.indexOf("rkpd_") === 0) return kirimLaporan_(ctx, ["/detail " + id, true]);
   if (data.indexOf("rute_") === 0 || data.indexOf("ruth_") === 0) return tombolRutin_(ctx, data.charAt(3), id);
   if (data.indexOf("rcat_") === 0 || data.indexOf("rlew_") === 0) return tombolRutinHariH_(ctx, data.substring(1, 4), data.split("_")[1], id);
   // Konsultasi "beli nggak ya?"
@@ -233,7 +237,9 @@ function prosesPesan_(ctx, message) {
     "/saldo": function () { perintahSaldo_(ctx, msgText); },
     "/nama": function () { sendMessage(chatId, aturNama_(ctx, msgText)); },
     "/pengingat": function () { sendMessage(chatId, aturPengingat_(ctx, parts[1])); },
+    "/rekap": function () { sendMessage(chatId, aturRekap_(ctx, parts[1])); },
     "/rutin": function () { perintahRutin_(ctx, msgText); },
+    "/hutang": function () { kirimHutang_(ctx, ""); },
     "/pindahakun": function () { perintahPindahAkun_(ctx, msgText); },
     "/panduan": function () { sendCaraInput(ctx); },
     "/daftar": function () { sendMessage(chatId, "Akunmu sudah aktif terdaftar sebagai <b>" + user.Role + "</b> kok. Siap dipakai!"); },
@@ -288,6 +294,7 @@ function prosesPesan_(ctx, message) {
   if (ai.tipe === "transfer") return catatPindahDompet_(ctx, ai);
   if (ai.tipe === "ubah") return ubahTransaksi_(ctx, ai.ubah);
   if (ai.tipe === "cari") return cariTransaksi_(ctx, ai.kata, ai.periode);
+  if (ai.tipe === "hutang") return catatHutang_(ctx, ai);
   if (ai.tipe === "konsultasi") return ai.harga > 0 ? kirimKonsultasi_(ctx, ai) : tanyaHarga_(ctx, ai);
   if (ai.tipe === "transaksi") {
     return ai.transaksi.forEach(function (tx) { catatDanKirim_(ctx, null, tx.tanggal, tx); });
@@ -969,6 +976,10 @@ function cariTransaksiMilik_(tokenAtauId, caller, aksi) {
       return "❌ Akses ditolak. Kamu hanya bisa " + aksi + " transaksimu sendiri.";
     }
     rows.push(j + 1);
+  }
+  // Pinjam-meminjam harus lewat /hutang, supaya sheet Hutang & Transaksi tetap sama.
+  if (String(data[rows[0] - 1][6]) === KATEGORI_PINJAMAN && aksi !== "membatalkan") {
+    return "🤝 Catatan pinjam-meminjam diatur lewat /hutang ya (pinjaman yang salah catat bisa dibatalkan dengan tombol 🗑️ Batalkan).";
   }
   return { sheet: sheet, rows: rows, data: data[rows[0] - 1] };
 }

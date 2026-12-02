@@ -16,4 +16,5 @@ var SHEET_TRANSAKSI = "Transaksi";
 var SHEET_USERS = "Users";
 var SHEET_BUDGET = "Budget";
 var SHEET_RUTIN = "Rutin";
+var SHEET_HUTANG = "Hutang";
 var HEADER_ROWS = { Transaksi: 1, Users: 1 };

@@ -40,6 +40,9 @@ function ensureSheets_() {
   if (!ss.getSheetByName(SHEET_BUDGET)) {
     ss.insertSheet(SHEET_BUDGET).appendRow(["ChatID", "Kategori", "Limit", "Periode"]);
   }
+  if (!ss.getSheetByName(SHEET_HUTANG)) {
+    ss.insertSheet(SHEET_HUTANG).appendRow(["ChatID", "ID", "Jenis", "Pihak", "Nominal", "Sisa", "Dompet", "Tanggal", "JatuhTempo", "Status", "Catatan"]);
+  }
   if (!ss.getSheetByName(SHEET_RUTIN)) {
     ss.insertSheet(SHEET_RUTIN).appendRow(["ChatID", "Nama", "Jenis", "Nominal", "Dompet", "Kategori", "Tanggal", "Mode", "TerakhirDicatat"]);
   }
@@ -80,6 +83,10 @@ var KATEGORI_PINDAH = "Pindah Dompet";
 
 // Kategori untuk menyamakan saldo tercatat dengan saldo nyata (/saldo bca 2,5jt). Juga netral: bukan pemasukan/pengeluaran.
 var KATEGORI_PENYESUAIAN = "Penyesuaian Saldo";
+
+// Kategori untuk pinjam-meminjam dengan orang lain (Batch 14). Juga netral. Sengaja bukan "Hutang"/"Piutang"
+// supaya kategori pengeluaran lama bernama "Hutang" tidak ikut berubah jadi netral.
+var KATEGORI_PINJAMAN = "Pinjam-Meminjam";
 
 // Nama dompet umum, dipakai untuk membedakan "transfer ke BCA" (pindah dompet) dari "transfer ke ibu" (pengeluaran).
 var DOMPET_UMUM = ["Cash", "BCA", "BRI", "BNI", "BSI", "CIMB", "Mandiri", "Permata", "BTN", "Jago", "Blu", "Seabank",
@@ -154,7 +161,7 @@ function bacaBarisTransaksi_() {
       kategori: String(row[6] || "-"),     // Kolom G: Kategori
       pindah: String(row[6] || "").trim().toLowerCase() === KATEGORI_PINDAH.toLowerCase(),
       // netral = mengubah saldo dompet, tapi tidak dihitung pemasukan/pengeluaran (pindah dompet & penyesuaian saldo)
-      netral: [KATEGORI_PINDAH, KATEGORI_PENYESUAIAN].map(function (k) { return k.toLowerCase(); })
+      netral: [KATEGORI_PINDAH, KATEGORI_PENYESUAIAN, KATEGORI_PINJAMAN].map(function (k) { return k.toLowerCase(); })
         .indexOf(String(row[6] || "").trim().toLowerCase()) !== -1,
       detail: String(row[7] || "-"),       // Kolom H: Detail
       chatId: String(row[8] || "").trim(), // Kolom I: ChatID
@@ -265,7 +272,8 @@ function resolveUser_(chatId, username, nama) {
         Role: (rows[i][3] || "user").toLowerCase(),
         TglGajian: rows[i][5] || "", // Kolom F (opsional), diatur lewat /gajian
         Cerewet: rows[i][6] || "",   // Kolom G (opsional), diatur lewat /cerewet
-        Pengingat: rows[i][7] || ""  // Kolom H (opsional), diatur lewat /pengingat
+        Pengingat: rows[i][7] || "", // Kolom H (opsional), diatur lewat /pengingat
+        Rekap: rows[i][8] || ""      // Kolom I (opsional), diatur lewat /rekap
       };
     }
   }
