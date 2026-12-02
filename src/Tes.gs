@@ -447,3 +447,87 @@ function cekFaktaSaya() {
   delete f.perDompet;
   Logger.log(JSON.stringify(f, null, 2));
 }
+
+// Batch 9: AI cadangan. Gemini & penyedia cadangan diganti sementara, tanpa panggilan API sungguhan.
+function tesBatch9() {
+  // Format permintaan gaya OpenAI (Groq/OpenRouter)
+  var p = permintaanOpenai_("m", [{ text: "halo" }, { inline_data: { mime_type: "image/png", data: "QUJD" } }],
+    { temperature: 0.1, maxOutputTokens: 50, response_mime_type: "application/json", response_schema: { type: "OBJECT" } });
+  cek_("gambar -> image_url data URL", p.messages[0].content[1].image_url.url === "data:image/png;base64,QUJD");
+  cek_("JSON -> mode json_object + skema di prompt", p.response_format.type === "json_object" && p.messages[0].content[2].text.indexOf("\"OBJECT\"") !== -1);
+  cek_("temperature & max_tokens diteruskan", p.temperature === 0.1 && p.max_tokens === 50);
+  cek_("PDF tidak didukung cadangan", !!permintaanOpenai_("m", [{ inline_data: { mime_type: "application/pdf", data: "x" } }], {}).error);
+  cek_("teks biasa tanpa mode JSON", !permintaanOpenai_("m", [{ text: "x" }], { temperature: 0.4 }).response_format);
+
+  var asli = { gemini: panggilGemini_, compat: openaiCompat_, penyedia: penyediaCadangan_ };
+  var urutan = [];
+  var atur = function (gemini, hasilCadangan, penyedia) {
+    urutan = [];
+    panggilGemini_ = function () { urutan.push("gemini"); return gemini; };
+    openaiCompat_ = function (pv) { urutan.push(pv.nama); return hasilCadangan[pv.nama]; };
+    penyediaCadangan_ = function () { return penyedia.map(function (n) { return { nama: n }; }); };
+  };
+  try {
+    atur({ teks: "ok" }, {}, ["Groq", "OpenRouter"]);
+    cek_("Gemini sehat -> cadangan tidak dipanggil", gemini_([], {}).teks === "ok" && urutan.join() === "gemini");
+
+    atur({ error: "Google API (429)" }, { Groq: { teks: "dari groq" } }, ["Groq", "OpenRouter"]);
+    cek_("Gemini gagal -> Groq", gemini_([], {}).teks === "dari groq" && urutan.join() === "gemini,Groq");
+
+    atur({ error: "Google API (400)" }, { Groq: { error: "Groq (503)" }, OpenRouter: { teks: "dari openrouter" } }, ["Groq", "OpenRouter"]);
+    cek_("Gemini & Groq gagal -> OpenRouter", gemini_([], {}).teks === "dari openrouter" && urutan.join() === "gemini,Groq,OpenRouter");
+
+    atur({ error: "Google API (500)" }, { Groq: { error: "x" }, OpenRouter: { error: "y" } }, ["Groq", "OpenRouter"]);
+    cek_("semua gagal -> error Gemini asli", gemini_([], {}).error === "Google API (500)");
+
+    atur({ error: "Google API (429)" }, {}, []);
+    cek_("tanpa penyedia cadangan -> error Gemini", gemini_([], {}).error === "Google API (429)" && urutan.join() === "gemini");
+  } finally {
+    panggilGemini_ = asli.gemini;
+    openaiCompat_ = asli.compat;
+    penyediaCadangan_ = asli.penyedia;
+  }
+  selesai_();
+}
+
+// Batch 10: pindah akun. Menulis ke sheet asli dengan Chat ID tiruan (negatif), lalu membersihkannya.
+function tesBatch10() {
+  ensureSheets_();
+  var LAMA = "-990000001", BARU = "-990000002", ISI = "-990000003";
+  var props = PropertiesService.getScriptProperties();
+  var tgl = hariIni_();
+  try {
+    addUserRow_("tes_lama", LAMA, "Penguji Lama", "user");
+    addUserRow_("tes_isi", ISI, "Penguji Isi", "user");
+    simpanBaris_(tgl, "Masuk", "Cash", 100000, "Tes", "-", LAMA, "", "Penguji");
+    simpanBaris_(tgl, "Keluar", "Cash", 20000, "Tes", "-", LAMA, "", "Penguji");
+    simpanBaris_(tgl, "Keluar", "Cash", 5000, "Tes", "-", ISI, "", "Penguji");
+    simpanBudget_(LAMA, "Tes", 50000);
+    props.setProperty("ingat_" + LAMA, "[]");
+    var jumlahBaris = getDashboardSheet_().getLastRow();
+
+    cek_("akun tujuan sudah punya transaksi -> ditolak", typeof pindahkanDataAkun_(LAMA, ISI, null, "") === "string");
+    cek_("user biasa tidak lolos cek admin", typeof pindahkanDataAkun_(LAMA, BARU, { Role: "user" }, "") === "string");
+    var hasil = pindahkanDataAkun_(LAMA, BARU, null, "tes_baru");
+    cek_("transaksi & budget terhitung", hasil.transaksi === 2 && hasil.budget === 1);
+    cek_("jumlah baris transaksi tetap", getDashboardSheet_().getLastRow() === jumlahBaris);
+    var rows = getDashboardRows_();
+    cek_("transaksi pindah ke akun baru", rows.filter(function (r) { return r.chatId === BARU; }).length === 2 && !rows.some(function (r) { return r.chatId === LAMA; }));
+    cek_("budget pindah", bacaBudget_(BARU).length === 1 && bacaBudget_(LAMA).length === 0);
+    cek_("pengingat pindah", props.getProperty("ingat_" + BARU) === "[]" && !props.getProperty("ingat_" + LAMA));
+    var u = resolveUser_(BARU, "", "");
+    cek_("user dikenali dari ChatID baru, nama tetap", !!u && u.Nama === "Penguji Lama" && !resolveUser_(LAMA, "", ""));
+    cek_("akun lama tidak terdaftar lagi -> pindah ulang ditolak", typeof pindahkanDataAkun_(LAMA, BARU, null, "") === "string");
+  } finally {
+    // Bersihkan: transaksi, budget, properti, dan baris Users milik Chat ID tiruan.
+    var sheet = getDashboardSheet_();
+    var data = sheet.getDataRange().getValues();
+    for (var r = data.length - 1; r >= 1; r--) {
+      if ([LAMA, BARU, ISI].indexOf(String(data[r][8]).trim()) !== -1) sheet.deleteRow(r + 1);
+    }
+    [LAMA, BARU].forEach(function (id) { hapusBudget_(id, "Tes"); props.deleteProperty("ingat_" + id); });
+    [LAMA, BARU, ISI].forEach(function (id) { var x = cariUser_(id); if (x) x.sheet.deleteRow(x.row); });
+    resetBaris_();
+  }
+  selesai_();
+}

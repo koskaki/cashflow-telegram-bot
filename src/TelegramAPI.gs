@@ -171,6 +171,8 @@ function pasangDaftarPerintah() {
     { command: "gajian", description: "Atur tanggal gajian (mis. /gajian 25)" },
     { command: "hapus", description: "Hapus transaksi (/hapus TOKEN)" },
     { command: "edit", description: "Ubah transaksi (/edit TOKEN ...)" },
+    { command: "nama", description: "Ganti nama panggilan (mis. /nama Budi)" },
+    { command: "pindahakun", description: "Pindah ke akun Telegram lain" },
     { command: "panduan", description: "Panduan cara pakai" }
   ] });
 }
@@ -200,8 +202,9 @@ function sendCaraInput(ctx) {
     "<code>/cerewet off | normal | bawel</code> → atur seberapa sering aku berkomentar\n\n" +
     "8️⃣ <b>Tanya Meri sebelum beli:</b>\n" +
     "<i>\"aku beli sepatu 800rb nggak ya?\"</i> → aku hitung uang amanmu sampai gajian: gas, tunda, atau jangan\n\n" +
-    "🔟 <b>Saldo:</b> <code>/saldo</code> lihat saldo tiap dompet; <code>/saldo bca 2,5jt</code> samakan dengan saldo asli (bukan pemasukan/pengeluaran)\n\n" +
-    "9️⃣ <b>Lainnya:</b> <code>/gajian 25</code>, <code>/ekspor</code>, /menu";
+    "9️⃣ <b>Saldo:</b> <code>/saldo</code> lihat saldo tiap dompet; <code>/saldo bca 2,5jt</code> samakan dengan saldo asli (bukan pemasukan/pengeluaran)\n\n" +
+    "🔟 <b>Akun:</b> <code>/nama Budi</code> ganti nama panggilan; ganti akun Telegram? ketik /pindahakun di akun lama lalu <code>/klaim KODE</code> di akun baru\n\n" +
+    "📌 <b>Lainnya:</b> <code>/gajian 25</code>, <code>/ekspor</code>, /menu";
   tampilkan_(ctx, msg, ctx.messageId ? [TOMBOL_MENU_] : null);
 }
 

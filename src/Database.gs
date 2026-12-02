@@ -268,6 +268,79 @@ function resolveUser_(chatId, username, nama) {
   return null;
 }
 
+// Pindahkan semua data dari ChatID lama ke ChatID baru: baris Users, transaksi (kolom I), budget (kolom A),
+// pengingat konsultasi & penanda komentar (Script Properties).
+// pemanggil: user admin (pindah oleh admin) atau null (klaim kode oleh pemilik). usernameBaru: username akun baru jika diketahui.
+// Hasil: { transaksi, budget } atau string pesan penolakan.
+function pindahkanDataAkun_(lama, baru, pemanggil, usernameBaru) {
+  lama = String(lama).trim();
+  baru = String(baru).trim();
+  if (!/^-?\d+$/.test(lama) || !/^-?\d+$/.test(baru) || lama === baru) return "Chat ID lama dan baru harus angka dan berbeda.";
+
+  var usersSheet = getUsersSheet_();
+  var users = usersSheet.getDataRange().getValues();
+  var barisLama = -1, barisBaru = -1;
+  for (var i = HEADER_ROWS.Users; i < users.length; i++) {
+    var id = String(users[i][1]).replace(/^'/, "").trim();
+    if (id === lama) barisLama = i;
+    if (id === baru) barisBaru = i;
+  }
+  if (barisLama === -1) return "Akun lama <code>" + esc_(lama) + "</code> tidak terdaftar.";
+  if (pemanggil && !bolehKelola_(pemanggil, { Role: users[barisLama][3] })) return "❌ Admin hanya bisa memindahkan akun dengan role 'user'.";
+
+  var trxSheet = getDashboardSheet_();
+  var trx = trxSheet.getDataRange().getValues();
+  var punyaTransaksi = function (chatId) {
+    for (var t = HEADER_ROWS.Transaksi; t < trx.length; t++) if (String(trx[t][8]).trim() === chatId) return true;
+    return false;
+  };
+  // Menggabungkan dua akun yang sama-sama berisi di luar cakupan.
+  if (barisBaru !== -1 && punyaTransaksi(baru)) return "Akun baru sudah punya catatan sendiri, jadi tidak bisa menerima data akun lama. Hubungi admin ya 🙏";
+
+  // Transaksi: kolom I, ditulis sekaligus satu kolom.
+  var nTransaksi = 0;
+  if (trx.length > HEADER_ROWS.Transaksi) {
+    var kolomI = trx.slice(HEADER_ROWS.Transaksi).map(function (r) {
+      if (String(r[8]).trim() !== lama) return [r[8]];
+      nTransaksi++;
+      return [baru];
+    });
+    if (nTransaksi) trxSheet.getRange(HEADER_ROWS.Transaksi + 1, 9, kolomI.length, 1).setValues(kolomI);
+  }
+
+  // Budget: kolom A.
+  var nBudget = 0;
+  var budgetSheet = getSpreadsheet_().getSheetByName(SHEET_BUDGET);
+  if (budgetSheet) {
+    var bud = budgetSheet.getDataRange().getValues();
+    if (bud.length > 1) {
+      var kolomA = bud.slice(1).map(function (r) {
+        if (String(r[0]).replace(/^'/, "").trim() !== lama) return [r[0]];
+        nBudget++;
+        return ["'" + baru];
+      });
+      if (nBudget) budgetSheet.getRange(2, 1, kolomA.length, 1).setValues(kolomA);
+    }
+  }
+
+  // Script Properties milik user.
+  var props = PropertiesService.getScriptProperties();
+  ["ingat_", "komentar_"].forEach(function (awalan) {
+    var v = props.getProperty(awalan + lama);
+    if (v) props.setProperty(awalan + baru, v);
+    props.deleteProperty(awalan + lama);
+  });
+  props.deleteProperty("daftar_" + baru);
+
+  // Users: baris lama dipakai akun baru (role, nama, gajian, cerewet tetap); baris akun baru yang kosong dihapus.
+  usersSheet.getRange(barisLama + 1, 2).setValue("'" + baru);
+  if (usernameBaru) usersSheet.getRange(barisLama + 1, 1).setValue(String(usernameBaru).replace(/^@+/, ""));
+  if (barisBaru !== -1) usersSheet.deleteRow(barisBaru + 1);
+
+  resetBaris_();
+  return { transaksi: nTransaksi, budget: nBudget };
+}
+
 function addUserRow_(username, chatId, nama, role) {
   getUsersSheet_().appendRow([username || "", chatId ? String(chatId) : "", nama || "", role, new Date()]);
 }

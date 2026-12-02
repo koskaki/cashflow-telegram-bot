@@ -4,15 +4,95 @@
 
 var GEMINI_URL_ = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=";
 
-// Panggil Gemini. Hasil: { teks } jika sukses, { error } jika gagal.
+// Satu-satunya pintu ke AI. Coba Gemini; jika gagal (apa pun sebabnya: limit, server, key salah, skema ditolak,
+// koneksi putus), coba penyedia cadangan berurutan. Hasil: { teks } jika sukses, { error } (error Gemini) jika semua gagal.
 function gemini_(parts, config) {
+  var hasil = panggilGemini_(parts, config);
+  if (!hasil.error) return hasil;
+
+  var cadangan = penyediaCadangan_();
+  for (var i = 0; i < cadangan.length; i++) {
+    var c = openaiCompat_(cadangan[i], parts, config);
+    if (!c.error) {
+      Logger.log("AI cadangan dipakai: " + cadangan[i].nama + " (Gemini: " + hasil.error + ")");
+      return c;
+    }
+    Logger.log(c.error);
+  }
+  return hasil;
+}
+
+// Penyedia cadangan yang key DAN modelnya diisi di Script Properties. Kosong = dilewati.
+function penyediaCadangan_() {
+  var p = PropertiesService.getScriptProperties();
+  return [
+    { nama: "Groq", url: "https://api.groq.com/openai/v1/chat/completions", key: p.getProperty("GROQ_API_KEY"), model: p.getProperty("GROQ_MODEL") },
+    { nama: "OpenRouter", url: "https://openrouter.ai/api/v1/chat/completions", key: p.getProperty("OPENROUTER_API_KEY"), model: p.getProperty("OPENROUTER_MODEL") }
+  ].filter(function (x) { return x.key && x.model; });
+}
+
+// Ubah permintaan format Gemini (parts + generationConfig) ke format gaya OpenAI (Groq/OpenRouter).
+// Hasil: payload, atau { error } jika ada file yang tidak didukung (PDF/audio; hanya gambar yang bisa).
+function permintaanOpenai_(model, parts, config) {
+  var isi = [];
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i];
+    if (p.text != null) {
+      isi.push({ type: "text", text: p.text });
+    } else if (p.inline_data && p.inline_data.mime_type.indexOf("image/") === 0) {
+      isi.push({ type: "image_url", image_url: { url: "data:" + p.inline_data.mime_type + ";base64," + p.inline_data.data } });
+    } else {
+      return { error: "file " + (p.inline_data ? p.inline_data.mime_type : "?") + " tidak didukung" };
+    }
+  }
+
+  var payload = { model: model, messages: [{ role: "user", content: isi }] };
+  if (config.temperature != null) payload.temperature = config.temperature;
+  if (config.maxOutputTokens) payload.max_tokens = config.maxOutputTokens;
+  if (config.response_mime_type === "application/json") {
+    // Skema Gemini tidak dipakai di sini: minta mode JSON + tulis skemanya di prompt. Hasilnya tetap divalidasi kode.
+    payload.response_format = { type: "json_object" };
+    isi.push({ type: "text", text: "Jawab HANYA dengan satu objek JSON valid" +
+      (config.response_schema ? " sesuai skema ini: " + JSON.stringify(config.response_schema) : "") + "." });
+  }
+  return payload;
+}
+
+function openaiCompat_(penyedia, parts, config) {
+  var payload = permintaanOpenai_(penyedia.model, parts, config);
+  if (payload.error) return { error: penyedia.nama + ": " + payload.error };
+  try {
+    var res = UrlFetchApp.fetch(penyedia.url, {
+      "method": "post",
+      "contentType": "application/json",
+      "headers": { "Authorization": "Bearer " + penyedia.key },
+      "payload": JSON.stringify(payload),
+      "muteHttpExceptions": true
+    });
+    var code = res.getResponseCode();
+    var json = JSON.parse(res.getContentText());
+    if (code !== 200) return { error: penyedia.nama + " (" + code + "): " + (json.error ? json.error.message || JSON.stringify(json.error) : code) };
+    var teks = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+    return teks ? { teks: String(teks).trim() } : { error: penyedia.nama + ": respons kosong" };
+  } catch (err) {
+    return { error: penyedia.nama + ": " + err.message };
+  }
+}
+
+// Panggil Gemini saja. Hasil: { teks } atau { error }. Error jaringan/waktu habis juga dikembalikan sebagai { error }.
+function panggilGemini_(parts, config) {
   config.thinkingConfig = { thinkingBudget: 0 }; // Matikan mode thinking agar respon instan
-  var res = UrlFetchApp.fetch(GEMINI_URL_ + encodeURIComponent(GEMINI_API_KEY.trim()), {
-    "method": "post",
-    "contentType": "application/json",
-    "payload": JSON.stringify({ contents: [{ parts: parts }], generationConfig: config }),
-    "muteHttpExceptions": true
-  });
+  var res;
+  try {
+    res = UrlFetchApp.fetch(GEMINI_URL_ + encodeURIComponent(GEMINI_API_KEY.trim()), {
+      "method": "post",
+      "contentType": "application/json",
+      "payload": JSON.stringify({ contents: [{ parts: parts }], generationConfig: config }),
+      "muteHttpExceptions": true
+    });
+  } catch (err) {
+    return { error: "Google API: " + err.message };
+  }
 
   var code = res.getResponseCode();
   var text = res.getContentText();
@@ -25,9 +105,13 @@ function gemini_(parts, config) {
     }
   }
 
-  var c = JSON.parse(text).candidates;
-  if (!c || !c[0] || !c[0].content) return { error: "Respons kosong dari AI." };
-  return { teks: c[0].content.parts[0].text.trim() };
+  try {
+    var c = JSON.parse(text).candidates;
+    if (!c || !c[0] || !c[0].content) return { error: "Respons kosong dari AI." };
+    return { teks: c[0].content.parts[0].text.trim() };
+  } catch (e) {
+    return { error: "Respons Gemini tidak terbaca: " + e.message };
+  }
 }
 
 // Buang pembungkus ```json ... ``` yang kadang ditambahkan AI.

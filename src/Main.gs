@@ -80,6 +80,7 @@ function prosesUpdate_(e) {
 
     ensureSheets_();
     ctx.user = resolveUser_(chatId, ctx.username, ctx.nama);
+    sinkronUsername_(ctx);
 
     if (update.callback_query) {
       // User wajib terdaftar aktif di sheet Users
@@ -166,6 +167,10 @@ function prosesTombol_(ctx, data) {
 function prosesPesan_(ctx, message) {
   var chatId = ctx.chatId;
 
+  // Pindah akun: kode diklaim dari akun baru, yang mungkin belum terdaftar.
+  var teksAwal = (message.text || "").trim().split(/\s+/);
+  if (teksAwal[0].toLowerCase().split("@")[0] === "/klaim") return klaimAkun_(ctx, teksAwal[1]);
+
   // Registrasi user baru
   if (!ctx.user) {
     if (isBootstrapSuperAdmin_(chatId) && countUsers_() === 0) {
@@ -223,6 +228,8 @@ function prosesPesan_(ctx, message) {
     "/budget": function () { perintahBudget_(ctx, msgText); },
     "/cerewet": function () { sendMessage(chatId, aturCerewet_(ctx, parts[1])); },
     "/saldo": function () { perintahSaldo_(ctx, msgText); },
+    "/nama": function () { sendMessage(chatId, aturNama_(ctx, msgText)); },
+    "/pindahakun": function () { perintahPindahAkun_(ctx, msgText); },
     "/panduan": function () { sendCaraInput(ctx); },
     "/daftar": function () { sendMessage(chatId, "Akunmu sudah aktif terdaftar sebagai <b>" + user.Role + "</b> kok. Siap dipakai!"); },
     "/ringkasan": function () { kirimLaporan_(ctx, [msgText, false]); },
@@ -436,6 +443,10 @@ function prosesFotoStruk_(ctx, file, caption) {
   var struk = parseStrukWithGemini_(blob, file.mime, caption, daftar);
   if (!struk || struk.error) {
     Logger.log("Struk gagal dibaca: " + (struk ? struk.error : "kosong"));
+    // PDF hanya bisa dibaca Gemini; jika Gemini sedang gagal, AI cadangan tidak bisa membantu.
+    if (file.mime === "application/pdf" && struk && /^Google API|Respons/.test(struk.error)) {
+      return sendMessage(chatId, "PDF-nya belum bisa aku baca sekarang 🙏 Coba kirim screenshot atau foto struknya ya.");
+    }
     return sendMessage(chatId, pilih_("strukGagal"));
   }
   var tx = { jenis: struk.jenis, nominal: struk.nominal, kategori: struk.kategori, detail: struk.detail, tanggal: tanggalTransaksi_(struk.tanggal) };
@@ -561,6 +572,67 @@ function tombolSetDompet_(ctx, token, idx) {
 
   var d = perbaruiTransaksi_(tx, { dompet: dompet });
   tampilkan_(ctx, pesanTersimpan_(pilih_("edit"), dataKeTx_(d), token), tombolTx_(token));
+}
+
+// ==========================================
+// AKUN: USERNAME, NAMA PANGGILAN, PINDAH AKUN
+// ==========================================
+
+// Username Telegram berubah -> perbarui kolom A Users (tanpa @), supaya perintah admin "@username" tetap menemukan user.
+// Username dihapus di Telegram -> kolom A dibiarkan.
+function sinkronUsername_(ctx) {
+  if (!ctx.user || !ctx.username) return;
+  if (normalizeUsername_(ctx.user.Username) === normalizeUsername_(ctx.username)) return;
+  getUsersSheet_().getRange(ctx.user.rowIndex, 1).setValue(ctx.username.replace(/^@+/, ""));
+  ctx.user.Username = ctx.username;
+}
+
+// /nama Budi -> nama panggilan (kolom C). Tidak ditimpa nama Telegram, karena bisa saja diatur admin.
+function aturNama_(ctx, msgText) {
+  var nama = msgText.trim().split(/\s+/).slice(1).join(" ").substring(0, 40);
+  if (!nama) return "Sekarang aku panggil kamu <b>" + esc_(ctx.user.Nama) + "</b>. Mau diganti? Contoh: <code>/nama Budi</code>";
+  getUsersSheet_().getRange(ctx.user.rowIndex, 3).setValue(nama);
+  return "Oke, mulai sekarang aku panggil kamu <b>" + esc_(nama) + "</b> 😊";
+}
+
+var BERLAKU_KODE_PINDAH_ = 1800; // detik (30 menit)
+
+// /pindahakun                    -> (akun lama) minta kode untuk diklaim akun baru
+// /pindahakun <id lama> <id baru> -> (admin) pindahkan data akun yang hilang
+function perintahPindahAkun_(ctx, msgText) {
+  var arg = msgText.trim().split(/\s+/).slice(1);
+  if (arg.length >= 2) {
+    if (!isAdmin_(ctx.user)) return sendMessage(ctx.chatId, "❌ Memindahkan akun orang lain khusus admin/superadmin.");
+    var hasil = pindahkanDataAkun_(arg[0], arg[1], ctx.user, "");
+    if (typeof hasil === "string") return sendMessage(ctx.chatId, hasil);
+    sendMessage(ctx.chatId, "✅ Data akun <code>" + esc_(arg[0]) + "</code> sudah dipindah ke <code>" + esc_(arg[1]) + "</code> (" + hasil.transaksi + " transaksi, " + hasil.budget + " budget).");
+    sendMessage(arg[1], "✅ Data dari akun lamamu sudah dipindahkan admin ke akun ini. Cek dengan /saldo ya.");
+    return;
+  }
+
+  // Kode 6 karakter, sekali pakai, disimpan di cache selama 30 menit.
+  var kode = generateTokenTransaksi_() + generateTokenTransaksi_().charAt(0);
+  CacheService.getScriptCache().put("pindah_" + kode, String(ctx.chatId), BERLAKU_KODE_PINDAH_);
+  sendMessage(ctx.chatId,
+    "🔁 <b>Pindah ke akun Telegram lain</b>\n\n" +
+    "Dari akun <b>baru</b>, kirim pesan ini ke aku (berlaku 30 menit):\n<code>/klaim " + kode + "</code>\n\n" +
+    "Semua transaksi, budget, dan pengaturanmu akan pindah ke akun baru, dan akun ini <b>tidak bisa dipakai lagi</b>.\n" +
+    "Jangan bagikan kode ini ke orang lain ⚠️");
+}
+
+// /klaim KODE dari akun baru.
+function klaimAkun_(ctx, kode) {
+  var kunci = "pindah_" + String(kode || "").toUpperCase();
+  var lama = kode ? CacheService.getScriptCache().get(kunci) : null;
+  if (!lama) return sendMessage(ctx.chatId, "Kodenya salah atau sudah kedaluwarsa 🙏 Minta kode baru dengan /pindahakun dari akun lama.");
+  if (String(lama) === String(ctx.chatId)) return sendMessage(ctx.chatId, "Kode ini harus diklaim dari akun Telegram yang <b>baru</b>, bukan dari akun ini.");
+
+  var hasil = pindahkanDataAkun_(lama, ctx.chatId, null, ctx.username);
+  if (typeof hasil === "string") return sendMessage(ctx.chatId, hasil);
+  CacheService.getScriptCache().remove(kunci); // sekali pakai
+
+  sendMessage(ctx.chatId, "🎉 Pindah akun berhasil! " + hasil.transaksi + " transaksi dan " + hasil.budget + " budget sudah ada di akun ini. Cek dengan /saldo ya.");
+  sendMessage(lama, "🔁 Datamu sudah dipindah ke akun Telegram baru. Akun ini tidak bisa dipakai lagi untuk Meri.");
 }
 
 // ==========================================

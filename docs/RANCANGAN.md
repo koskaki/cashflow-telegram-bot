@@ -485,7 +485,7 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 9 — AI Cadangan 🟠
+### Batch 9 — AI Cadangan 🟠 (sudah dikerjakan)
 
 **Tujuan:** jika Gemini error atau kena limit, bot otomatis memakai AI cadangan yang gratis, tanpa user menyadarinya.
 
@@ -496,20 +496,19 @@ Target: minimal 10 dari 12 kasus benar.
   - `response_schema` Gemini → `response_format: { type: "json_object" }` + skema ditulis di prompt; hasilnya tetap divalidasi `rapikanHasilAi_`.
   - **PDF tidak didukung** penyedia cadangan → jika Gemini gagal untuk PDF, Meri minta kirim foto/screenshot.
 - API key & model di Script Properties: `GROQ_API_KEY`, `GROQ_MODEL`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`. Properti kosong = penyedia itu dilewati. Model gratis sering berganti, cukup ubah properti tanpa mengubah kode.
-- Cadangan dipakai hanya untuk error yang layak dicoba ulang (kena limit 429, error server 5xx, waktu habis). Error karena isi permintaan (400) tidak dilempar ke cadangan.
+- Cadangan dipakai untuk **semua** error Gemini: kena limit (429), error server (5xx), waktu habis/koneksi putus, termasuk 400. Alasannya: API key salah juga menghasilkan 400, dan skema JSON yang ditolak Gemini justru tertolong oleh cadangan yang tidak memakai skema itu. (Rancangan awal tidak melempar 400; diubah saat implementasi.)
+- Error jaringan & respons Gemini yang tidak terbaca sekarang dikembalikan sebagai `{ error }` (sebelumnya bisa melempar exception dan melewati cadangan).
 - Log: penyedia yang akhirnya menjawab dicatat di Execution log; jika semua gagal, Meri menjawab dengan template ramah seperti sekarang.
 - Opsional nanti: Mistral (paket Experiment, perlu verifikasi HP) sebagai lapis ketiga.
 
 **Catatan privasi:** sebagian model gratis OpenRouter dan Mistral Experiment memakai prompt untuk melatih model, termasuk foto struk. Pilih model yang penyedianya tidak melatih dari data, atau isi Groq saja.
 
-**File:** `Gemini.gs` (`gemini_` berurutan, `openaiCompat_`), `Tes.gs`.
+**File:** `Gemini.gs` (`gemini_` berurutan, `panggilGemini_`, `penyediaCadangan_`, `permintaanOpenai_`, `openaiCompat_`), `Main.gs` (pesan khusus PDF), `README.md` (properti opsional), `Tes.gs`.
 
 **Tes otomatis**
-- Penyedia tiruan: Gemini 429 → Groq menjawab; Gemini & Groq gagal → OpenRouter; semua gagal → `{ error }` dan template Meri.
-- Gemini 400 → tidak mencoba cadangan.
-- Properti kosong → penyedia dilewati.
-- Struk gambar lewat cadangan memakai `image_url`; PDF lewat cadangan → pesan minta foto.
-- Hasil JSON cadangan melewati `rapikanHasilAi_` (nominal "15rb", tipe tidak dikenal → obrolan).
+- `tesBatch9()` (tanpa panggilan API sungguhan): format permintaan gaya OpenAI (gambar → `image_url`, mode JSON + skema di prompt, temperature/max_tokens, PDF ditolak), urutan cadangan (sehat, Groq, OpenRouter, semua gagal, tanpa penyedia).
+- Simulasi di Node dengan server tiruan (14 skenario): Gemini sehat, 429 → Groq, 400 + Groq 503 → OpenRouter, waktu habis → Groq, semua gagal, jawaban non-JSON, struk foto lewat cadangan, PDF saat Gemini gagal, evaluasi lewat cadangan, properti kosong.
+- Regresi: isi sheet dan semua teks pesan skenario lama sama persis saat Gemini sehat.
 
 **Tes manual**
 - [ ] Isi `GEMINI_API_KEY` dengan nilai salah sementara → catat transaksi, kirim struk, minta evaluasi → tetap dijawab (lewat Groq/OpenRouter). Kembalikan key setelahnya.
@@ -519,7 +518,7 @@ Target: minimal 10 dari 12 kasus benar.
 
 ---
 
-### Batch 10 — Akun: Ganti Username/Nama & Pindah Akun 🟠
+### Batch 10 — Akun: Ganti Username/Nama & Pindah Akun 🟠 (sudah dikerjakan)
 
 **Tujuan:** user tetap aman saat mengganti username/nama Telegram atau pindah ke akun Telegram lain, tanpa kehilangan data.
 
@@ -541,15 +540,19 @@ Target: minimal 10 dari 12 kasus benar.
    - Kode salah/kedaluwarsa → ditolak; kode sekali pakai.
    - Semua penulisan di dalam `LockService` (sudah ada di `doPost`).
 
-**File:** `Main.gs` (`/nama`, `/pindahakun`, `/klaim`, sinkron username), `Database.gs` (`pindahkanDataAkun_`), `Tes.gs`.
+**Catatan implementasi**
+- Username dihapus di Telegram → kolom A dibiarkan (bukan dikosongkan).
+- Kode klaim tidak membedakan huruf besar/kecil; disimpan di cache dengan kunci `pindah_<KODE>`.
+- Pindah ke akun yang sudah terdaftar tapi **kosong**: baris Users akun baru dihapus, baris akun lama dipakai (role, nama, gajian, cerewet dari akun lama).
+- Kolom transaksi & budget ditulis sekaligus per kolom (satu `setValues`), bukan per baris.
+- Panduan & daftar perintah ditambah `/nama` dan `/pindahakun`; penomoran panduan dirapikan (Saldo 9️⃣, Akun 🔟, Lainnya 📌).
+
+**File:** `Main.gs` (`sinkronUsername_`, `aturNama_`, `perintahPindahAkun_`, `klaimAkun_`), `Database.gs` (`pindahkanDataAkun_`), `TelegramAPI.gs` (panduan, perintah), `Tes.gs`.
 
 **Tes otomatis**
-- Username berubah → kolom A diperbarui; `/ringkasankhusus @username_baru` menemukan user.
-- `/nama` mengubah kolom C dan sapaan Meri.
-- Pindah akun: transaksi, budget, `ingat_`, `komentar_` pindah ke ChatID baru; akun lama ditolak setelahnya; jumlah transaksi sama sebelum & sesudah.
-- Kode salah, kedaluwarsa, dipakai dua kali → ditolak.
-- Akun baru sudah punya transaksi → ditolak.
-- Admin memindahkan akun admin lain → ditolak; superadmin → boleh.
+- `tesBatch10()` (sheet asli, Chat ID tiruan negatif, dibersihkan di akhir): tujuan sudah berisi → ditolak, user biasa tidak lolos cek admin, jumlah transaksi & budget yang pindah, jumlah baris tetap, transaksi/budget/pengingat pindah, user dikenali dari ChatID baru, akun lama tidak bisa dipindah ulang.
+- Simulasi di Node (27 skenario): sinkron username + `/ringkasankhusus @baru`, username dihapus, `/nama` (ubah, sapaan, tampilkan), kode 6 karakter, kode salah/dari akun sama/huruf kecil/sekali pakai/kedaluwarsa, klaim dari akun belum terdaftar (transaksi, budget, properti, baris Users, akses akun lama, saldo sama), tujuan sudah berisi, user biasa/admin/superadmin lewat `/pindahakun <lama> <baru>`, ID tidak terdaftar/bukan angka.
+- Regresi: isi sheet skenario lama sama.
 
 **Tes manual**
 - [ ] Ganti username Telegram → kirim pesan apa saja → `/ringkasankhusus @username_baru` (dari akun admin) berhasil.

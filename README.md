@@ -52,6 +52,7 @@
    - `SUPERADMIN_ID`: Chat ID Telegram Anda.
    - `SHEET_TRANSAKSI`: `Transaksi`
    - `SHEET_USERS`: `Users`
+   - *(Opsional, AI cadangan saat Gemini error/kena limit)* `GROQ_API_KEY` + `GROQ_MODEL` (dari [console.groq.com](https://console.groq.com)) dan/atau `OPENROUTER_API_KEY` + `OPENROUTER_MODEL` (dari [openrouter.ai](https://openrouter.ai), pilih model berakhiran `:free`). Pilih model yang mendukung gambar agar struk tetap terbaca. Kosongkan jika tidak dipakai.
 
 ### 4. Deploy Webhook
 1. Klik tombol **Terapkan (Deploy) > Deployment baru (New deployment)**.
