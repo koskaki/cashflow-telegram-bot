@@ -2,35 +2,78 @@
 // TELEGRAM API & INTERFACE PESAN (TelegramAPI.gs)
 // ==========================================
 
-// Fungsi kirim pesan teks biasa
-function sendMessage(chatId, text) {
-  UrlFetchApp.fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", {
+// Panggil API Telegram. Kegagalan dicatat ke log, tidak lagi hilang tanpa jejak.
+function postTelegram_(method, payload) {
+  var res = UrlFetchApp.fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/" + method, {
     "method": "post",
     "contentType": "application/json",
-    "payload": JSON.stringify({
-      "chat_id": chatId,
-      "text": text,
-      "parse_mode": "HTML"
-    }),
+    "payload": JSON.stringify(payload),
     "muteHttpExceptions": true
   });
+  var json;
+  try {
+    json = JSON.parse(res.getContentText());
+  } catch (e) {
+    json = { ok: false, description: "HTTP " + res.getResponseCode() };
+  }
+  if (!json.ok) Logger.log("Telegram " + method + " gagal: " + json.description);
+  return json;
+}
+
+// Escape teks dari user/AI sebelum masuk ke pesan HTML.
+function esc_(teks) {
+  return String(teks == null ? "" : teks).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Ubah pesan HTML buatan bot menjadi teks biasa (dipakai jika Telegram menolak HTML-nya).
+function teksPolos_(html) {
+  return String(html).replace(/<\/?(b|i|u|s|code|pre)>/g, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+// Kirim pesan HTML. Jika ada teks user yang merusak HTML, kirim ulang sebagai teks biasa supaya pesan tetap sampai.
+function kirimHtml_(payload) {
+  payload.parse_mode = "HTML";
+  var res = postTelegram_("sendMessage", payload);
+  if (!res.ok && String(res.description).indexOf("can't parse entities") !== -1) {
+    delete payload.parse_mode;
+    payload.text = teksPolos_(payload.text);
+    res = postTelegram_("sendMessage", payload);
+  }
+  return res;
+}
+
+// Fungsi kirim pesan teks biasa
+function sendMessage(chatId, text) {
+  return kirimHtml_({ chat_id: chatId, text: text });
 }
 
 // Fungsi kirim pesan dengan tombol interaktif (Inline Keyboard)
 function sendMessageWithKeyboard(chatId, text, inlineKeyboard) {
-  UrlFetchApp.fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", {
-    "method": "post",
-    "contentType": "application/json",
-    "payload": JSON.stringify({
-      "chat_id": chatId,
-      "text": text,
-      "parse_mode": "HTML",
-      "reply_markup": {
-        "inline_keyboard": inlineKeyboard
-      }
-    }),
-    "muteHttpExceptions": true
+  return kirimHtml_({ chat_id: chatId, text: text, reply_markup: { inline_keyboard: inlineKeyboard } });
+}
+
+// Data sementara untuk tombol: callback_data Telegram maksimal 64 byte, jadi tombol hanya membawa ID pendek.
+// Cache berlaku maksimal 6 jam.
+function simpanSementara_(kunci, data) {
+  CacheService.getScriptCache().put(kunci, JSON.stringify(data), 21600);
+}
+
+function ambilSementara_(kunci) {
+  var v = CacheService.getScriptCache().get(kunci);
+  return v ? JSON.parse(v) : null;
+}
+
+// Tombol pilihan dompet untuk struk, 2 tombol per baris. Dompet dikirim sebagai nomor urut, bukan nama.
+function tombolDompetStruk_(sid, jenis, daftarDompet) {
+  var keyboard = [];
+  daftarDompet.forEach(function (dmp, idx) {
+    var tombol = { text: "💳 " + dmp, callback_data: "save_struk_" + sid + "_" + jenis + "_" + idx };
+    if (idx % 2 === 0) keyboard.push([tombol]);
+    else keyboard[keyboard.length - 1].push(tombol);
   });
+  keyboard.push([{ text: "❌ Batalkan", callback_data: "cancel_struk" }]);
+  return keyboard;
 }
 
 // Fungsi Menu Utama
@@ -138,18 +181,20 @@ function getSuperadminAndAdminChatIds_() {
 
 function notifikasiPendaftaranToAdmin_(chatId, telegramUsername, namaTelegram) {
   var cleanUser = String(telegramUsername || "").replace("@", "").trim();
-  var uParam = cleanUser ? encodeURIComponent(cleanUser) : "-";
-  var nParam = encodeURIComponent(String(namaTelegram || "User").substring(0, 25));
+
+  // Data pendaftar disimpan di Script Properties (tidak kedaluwarsa), tombol hanya membawa Chat ID.
+  PropertiesService.getScriptProperties().setProperty("daftar_" + chatId,
+    JSON.stringify({ username: cleanUser || "-", nama: namaTelegram || "User" }));
 
   var pesanPendaftaran = "📨 <b>PENDAFTARAN PENGGUNA BARU</b>\n\n" +
-    "• <b>Nama:</b> " + (namaTelegram || "-") + "\n" +
-    "• <b>Username:</b> " + (cleanUser ? "@" + cleanUser : "@-") + "\n" +
+    "• <b>Nama:</b> " + esc_(namaTelegram || "-") + "\n" +
+    "• <b>Username:</b> " + (cleanUser ? "@" + esc_(cleanUser) : "@-") + "\n" +
     "• <b>Chat ID:</b> <code>" + chatId + "</code>\n\n" +
     "Silakan pilih tindakan persetujuan di bawah:";
 
   var keyboard = [
     [
-      { text: "✅ Setujui Pendaftaran", callback_data: "appr_step1_" + chatId + "_" + uParam + "_" + nParam },
+      { text: "✅ Setujui Pendaftaran", callback_data: "appr_step1_" + chatId },
       { text: "❌ Tolak", callback_data: "reject_reg_" + chatId }
     ]
   ];
@@ -168,6 +213,18 @@ function notifikasiPendaftaranToAdmin_(chatId, telegramUsername, namaTelegram) {
       Logger.log("Gagal kirim notif ke admin " + adminChatId + ": " + e.message);
     }
   });
+}
+
+// Panel kelola pengguna (dipakai tombol dan perintah /users).
+function kirimPanelUsers_(chatId, user) {
+  var panel = handleListUsers_(user);
+  if (panel.keyboard) sendMessageWithKeyboard(chatId, panel.pesan, panel.keyboard);
+  else sendMessage(chatId, panel);
+}
+
+function ambilPendaftar_(chatId) {
+  var v = PropertiesService.getScriptProperties().getProperty("daftar_" + chatId);
+  return v ? JSON.parse(v) : { username: "-", nama: "User " + chatId };
 }
 
 // Mengambil file gambar dari Telegram dalam bentuk Blob biner
@@ -446,12 +503,12 @@ function generateAnalisisKeuanganGemini_(dataRekap, namaUser) {
 
     if (response.getResponseCode() === 200) {
       var resJson = JSON.parse(response.getContentText());
-      return resJson.candidates[0].content.parts[0].text.trim();
+      return esc_(resJson.candidates[0].content.parts[0].text.trim());
     } else {
       return "⚠️ Sedang ada kendala ke server AI. Meri coba lagi, sebentar ya!";
     }
   } catch (err) {
-    return "❌ Haduh Terjadi error: " + err.message;
+    return "❌ Haduh Terjadi error: " + esc_(err.message);
   }
 }
 
@@ -520,78 +577,4 @@ function kirimFileExcelUser_(chatId, namaUser) {
     "• Total Transaksi: <b>" + count + " data</b>\n" +
     "• Format: CSV (Bisa dibuka langsung di Excel / Sheets)"
   );
-}
-
-// Generator Token 5 Karakter Huruf & Angka Acak
-function generateTokenTransaksi_() {
-  var chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Tanpa 0, O, 1, I agar tidak keliru
-  var token = "";
-  for (var i = 0; i < 5; i++) {
-    token += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return token;
-}
-
-// Generator Token 5 Karakter Acak (Huruf Besar & Angka)
-function generateTokenTransaksi_() {
-  var chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  var token = "";
-  for (var i = 0; i < 5; i++) {
-    token += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return token;
-}
-
-function simpanBaris_(tanggal, jenis, dompet, uang, kategori, detail, chatId, username, nama) {
-  var sheet = getDashboardSheet_();
-  var rows = sheet.getDataRange().getValues();
-
-  jenis = (jenis.toLowerCase() === "masuk" || jenis.toLowerCase() === "in") ? "Masuk" : "Keluar";
-  dompet = normalizeDompet_(dompet);
-  var uangNum = parseInt(String(uang).replace(/[^0-9]/g, ""), 10) || 0;
-  var userRef = username ? String(username).replace(/^@+/, "").trim() : (nama || "User");
-  var tglStr = String(tanggal);
-
-  var sysId = generateCustomId_(tglStr, jenis, dompet);
-  var tokenTx = generateTokenTransaksi_();
-
-  // Urutan kolom: 
-  // [0] ID, [1] Token, [2] Tanggal, [3] Jenis, [4] Dompet, [5] Uang, 
-  // [6] Kategori, [7] Detail, [8] ChatID, [9] Username, [10] Nama
-  var newRowData = [
-    sysId,
-    tokenTx,
-    tglStr,
-    jenis,
-    dompet,
-    uangNum,
-    kategori || "Umum",
-    detail || "-",
-    String(chatId),
-    userRef,
-    nama || "-"
-  ];
-
-  // Cari baris kosong di tengah sebelum appendRow
-  var targetRow = -1;
-  var startRow = HEADER_ROWS.Transaksi || 2;
-  for (var i = startRow; i < rows.length; i++) {
-    if (!rows[i][0] || String(rows[i][0]).trim() === "") {
-      targetRow = i + 1;
-      break;
-    }
-  }
-
-  if (targetRow !== -1) {
-    sheet.getRange(targetRow, 1, 1, newRowData.length).setValues([newRowData]);
-  } else {
-    sheet.appendRow(newRowData);
-    targetRow = sheet.getLastRow();
-  }
-
-  // Format rupiah di Kolom F (kolom ke-6)
-  sheet.getRange(targetRow, 6).setNumberFormat('"Rp"#,##0');
-
-  // Kembalikan ID sistem dan Token
-  return { id: sysId, token: tokenTx };
 }

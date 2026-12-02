@@ -1,0 +1,876 @@
+# Rancangan Pengembangan Bot Meri Si Pencatat Keuangan
+
+Dokumen ini membagi pengembangan menjadi **batch** yang diurutkan dari yang paling urgent. Setiap batch bisa dikerjakan, dites, dan di-commit sendiri sebelum lanjut ke batch berikutnya.
+
+Isi dokumen:
+
+1. Kondisi saat ini
+2. Cara testing (berlaku untuk semua batch)
+3. Peta batch
+4. Detail batch 1–10
+5. Lampiran spesifikasi (bug, kode, UX, AI & kepribadian Meri, fitur)
+6. Kemungkinan fitur tambahan
+
+---
+
+## 1. Kondisi Saat Ini
+
+### Arsitektur
+
+```
+Telegram ──webhook──> doPost (Main.gs)
+                        ├─ callback tombol  -> laporan / evaluasi / admin / struk
+                        ├─ foto             -> Gemini Vision (OCR struk) -> pilih jenis -> pilih dompet -> simpan
+                        ├─ perintah /...    -> laporan, edit, hapus, user
+                        ├─ format baku      -> parseInputTransaction_ -> simpan
+                        └─ teks bebas       -> Gemini (transaksi atau obrolan)
+                                                │
+                                       Google Sheets (Transaksi, Users)
+```
+
+| File | Baris | Isi |
+|------|------:|-----|
+| `Config.gs` | 17 | Script Properties (token, API key, URL sheet) |
+| `Main.gs` | 923 | Router `doPost` (±650 baris if-else), parser input, edit/hapus, tambah user |
+| `TelegramAPI.gs` | 596 | Kirim pesan, menu, OCR Gemini, chat Gemini, evaluasi Gemini, ekspor CSV, **salinan** `simpanBaris_` |
+| `Database.gs` | 464 | Baca/tulis sheet, user, rekap evaluasi, **salinan** fungsi dari Main |
+| `Report.gs` | 447 | Laporan ringkasan/detail, laporan khusus admin |
+
+### Struktur sheet `Transaksi`
+
+`ID | Token | Tanggal | Jenis | Dompet | Uang | Kategori | Detail | ChatID | Username | Nama`
+
+---
+
+## 2. Cara Testing (Berlaku untuk Semua Batch)
+
+### 2.1 Lingkungan uji
+
+Saat ini bot hanya dipakai satu orang, jadi pengujian dilakukan **langsung di bot dan spreadsheet asli**, dengan cadangan:
+
+1. Sebelum setiap batch, buat cadangan spreadsheet (File > Buat salinan, atau beri nama versi di File > Histori versi).
+2. Tes yang menulis ke sheet memakai ChatID `TES` dan selalu menghapus barisnya lagi, walaupun tes gagal di tengah.
+3. Jika bot bermasalah setelah deploy, kembalikan ke versi sebelumnya lewat **Deploy > Kelola deployment > Edit > Versi**.
+4. Untuk uji hak akses (admin/user), pinjam satu akun teman atau keluarga sebentar, lalu kembalikan role-nya.
+
+Jika nanti pengguna bertambah, pakai lingkungan uji terpisah: salinan spreadsheet, bot Telegram kedua dari @BotFather, dan deployment Apps Script dengan Script Properties milik lingkungan uji.
+
+### 2.2 Tes otomatis di editor Apps Script
+
+Buat file `src/Tes.gs`. Isinya fungsi `tesBatchN()` yang bisa dijalankan dari tombol **Run** di editor. Hasilnya dibaca di **Execution log**.
+
+```js
+var GAGAL_ = 0;
+function cek_(nama, kondisi) {
+  if (!kondisi) GAGAL_++;
+  Logger.log((kondisi ? "✅ " : "❌ ") + nama);
+}
+function selesai_() {
+  Logger.log(GAGAL_ ? "❌ " + GAGAL_ + " tes gagal" : "✅ Semua tes lolos");
+  GAGAL_ = 0;
+}
+
+// Kirim update palsu ke doPost, seolah-olah dari Telegram.
+// Balasan bot benar-benar terkirim ke chat penguji.
+function kirimPalsu_(teks, chatId) {
+  var id = Number(chatId || BOOTSTRAP_SUPERADMIN_IDS[0]);
+  doPost({ postData: { contents: JSON.stringify({
+    update_id: Date.now(),
+    message: { chat: { id: id }, from: { id: id, first_name: "Penguji" }, text: teks }
+  }) } });
+}
+```
+
+Aturan:
+- Fungsi murni (parser, normalisasi, hitung periode, hitung budget) **wajib** punya tes otomatis.
+- Fungsi yang menulis ke sheet memakai ChatID `TES`. Baris uji dihapus lagi oleh fungsi tes itu sendiri, di dalam blok `finally`.
+- Panggilan Gemini tidak dites otomatis karena hasilnya berubah-ubah. Fitur AI dites manual memakai daftar kalimat uji.
+
+### 2.3 Tes manual di Telegram
+
+Setiap batch punya **checklist manual**. Kerjakan di bot asli, lalu centang satu per satu.
+
+### 2.4 Alur per batch
+
+1. Buat branch `batch-N-nama`.
+2. Kerjakan isi batch.
+3. Jalankan `tesBatchN()` dan **semua tes batch sebelumnya** (regresi).
+4. Kerjakan checklist manual.
+5. Commit, merge ke `main`, lalu deploy ulang **versi baru** di deployment produksi.
+6. Pantau bot asli 1–2 hari sebelum mulai batch berikutnya.
+
+---
+
+## 3. Peta Batch
+
+| Batch | Nama | Urgensi | Alasan |
+|:-----:|------|:-------:|--------|
+| 1 | Data & keamanan | 🔴 Kritis | Ada data yang salah tercatat dan celah hak akses |
+| 2 | Tombol & pesan yang gagal diam-diam | 🔴 Tinggi | Fitur yang sudah ada kadang tidak berfungsi tanpa kabar |
+| 3 | Penyederhanaan kode | 🟠 Tinggi | Fondasi semua fitur baru; perilaku tidak berubah |
+| 4 | Tampilan + kepribadian Meri | 🟠 Sedang | Bot terasa lebih enak dipakai dan lebih manusiawi |
+| 5 | Struk & input AI lebih pintar | 🟡 Sedang | Memperbaiki fitur harian yang sudah ada |
+| 6 | Cari transaksi + pembanding | 🟡 Sedang | Fitur baru pertama; fungsinya dipakai batch 7–8 |
+| 7 | Budget + Meri cerewet + peringatan | 🟢 Normal | Memakai fungsi dari batch 6 |
+| 8 | Tanya Meri "beli nggak ya?" | 🟢 Normal | Memakai rekap dari batch 6–7 |
+| 9 | Input voice note | 🔵 Rendah | Memakai jalur AI dari batch 5 |
+| 10 | Balasan voice note | 🔵 Rendah | Butuh setup Google Cloud TTS |
+
+---
+
+## 4. Detail Batch
+
+### Batch 1 — Data & Keamanan 🔴
+
+**Tujuan:** tidak ada lagi data yang salah tercatat, tertimpa, atau dihapus oleh orang yang tidak berhak.
+
+**Isi** (detail di Lampiran A)
+- A-1: Hapus fungsi ganda. Pertahankan versi yang benar:
+  - `handleHapusTransaksi_` versi `Main.gs` (cocok token/ID, pemilik di kolom `[8]`),
+  - `handleTambahUser_` versi `Main.gs` (username tanpa `@`, isi baris kosong),
+  - `simpanBaris_` dan `generateTokenTransaksi_` cukup di `Database.gs`,
+  - `notifikasiPendaftaranToAdmin_` versi `TelegramAPI.gs` (punya cek daftar admin kosong).
+- A-2: `normalizeJenis_` mencocokkan kata utuh.
+- A-3: Aturan hak akses: admin hanya boleh mengelola user ber-role `user`.
+- A-7: Satu fungsi `getSpreadsheet_()` yang memakai `SS_URL`.
+- A-8: `LockService` di `simpanBaris_`, edit, hapus, dan perubahan user.
+- A-11: Header `ensureSheets_` diberi kolom `Token`.
+
+**File:** `Main.gs`, `Database.gs`, `TelegramAPI.gs`, `Tes.gs` (baru)
+
+**Tes otomatis `tesBatch1()`**
+```js
+cek_("bensin bukan Masuk",  normalizeJenis_("bensin") === null);
+cek_("kemarin bukan Masuk", normalizeJenis_("kemarin") === null);
+cek_("masuk = Masuk",       normalizeJenis_("Masuk") === "Masuk");
+cek_("out = Keluar",        normalizeJenis_("out") === "Keluar");
+cek_("parser sebaris",      parseInputTransaction_("keluar 25000 cash makan nasi").Uang === "25000");
+cek_("parser teks bebas lolos ke AI", parseInputTransaction_("bensin 30000 cash") === null);
+cek_("admin tak bisa ubah superadmin", !bolehKelola_({Role:"admin"}, {Role:"superadmin"}));
+cek_("admin bisa ubah user",           bolehKelola_({Role:"admin"}, {Role:"user"}));
+cek_("superadmin bisa ubah admin",     bolehKelola_({Role:"superadmin"}, {Role:"admin"}));
+// simpan 5 baris berturut-turut ke sheet uji -> 5 ID & token unik, lalu hapus lagi
+```
+
+**Tes manual**
+- [ ] Akun **user** menghapus transaksinya sendiri lewat tombol 🗑️ → berhasil.
+- [ ] Akun **user** menjalankan `/hapus <token milik orang lain>` → ditolak.
+- [ ] Akun **admin** membuka panel pengguna, memilih superadmin, lalu menekan "Set sbg User" → ditolak.
+- [ ] Akun **admin** menjalankan `/hapususer <superadmin>` → ditolak.
+- [ ] Ketik `bensin 30000 cash` → tercatat **Keluar** (lewat AI), bukan Masuk.
+- [ ] Kirim 5 transaksi secepat mungkin → muncul 5 baris di sheet, tidak ada yang tertimpa atau ber-ID kembar.
+
+**Selesai jika:** `tesBatch1()` lolos, semua checklist tercentang, dan tidak ada lagi nama fungsi ganda. Cek dengan:
+`grep -ho "^function [A-Za-z_]*" src/*.gs | sort | uniq -d` → hasilnya kosong.
+
+---
+
+### Batch 2 — Tombol & Pesan yang Gagal Diam-diam 🔴
+
+**Tujuan:** setiap tombol dan pesan benar-benar sampai ke user. Jika gagal, ada kabar.
+
+**Isi** (detail di Lampiran A)
+- A-4: `callback_data` maksimal 64 byte. Data struk dan pendaftaran disimpan di `CacheService`; tombol hanya membawa ID pendek.
+- A-5: `/users` menampilkan panel tombol, bukan `[object Object]`.
+- A-6: `garis` di laporan khusus dideklarasikan sebelum dipakai.
+- A-9: Fungsi `esc_()` untuk semua teks dari user dan AI yang masuk ke pesan HTML.
+- A-10: Selalu panggil `answerCallbackQuery`. Tangani `cancel_struk`.
+- A-12: Tanda selisih evaluasi disamakan (`masuk - keluar`).
+- Tambahan: jika Telegram membalas `ok: false`, catat ke `Logger` (tidak lagi diam total).
+
+**File:** `Main.gs`, `TelegramAPI.gs`, `Report.gs`, `Database.gs`, `Tes.gs`
+
+**Tes otomatis** (sudah ada di `src/Tes.gs`)
+- `tesBatch2()`: `esc_`, `teksPolos_`, semua `callback_data` struk dan pendaftaran ≤ 64 byte, cache simpan/ambil, dan kirim ulang sebagai teks biasa jika Telegram menolak HTML.
+- `tesBatch2Sheet()`: tanda selisih evaluasi `masuk - keluar` (menulis baris ChatID `TES`, lalu menghapusnya).
+
+**Tes manual**
+- [ ] Foto struk → pilih jenis → pilih dompet → tersimpan, untuk dompet bernama panjang.
+- [ ] Tekan ❌ Batalkan saat konfirmasi struk → muncul pesan "dibatalkan", dan tombol tidak berputar terus.
+- [ ] Daftar memakai akun yang username-nya mengandung `_` dan nama panjang → admin bisa menyetujui, dan data di sheet benar.
+- [ ] `/users` → muncul panel tombol.
+- [ ] `/detailkhusus @user` → tidak ada teks "undefined".
+- [ ] Catat transaksi dengan detail `beli <kabel> & charger` → pesan sukses tampil normal.
+- [ ] Setiap tombol yang ditekan → ikon loading langsung berhenti.
+
+**Selesai jika:** `tesBatch1()` dan `tesBatch2()` lolos, dan semua checklist tercentang.
+
+---
+
+### Batch 3 — Penyederhanaan Kode 🟠
+
+**Tujuan:** kode lebih pendek dan mudah dipahami. **Perilaku tidak berubah sama sekali.**
+
+**Isi:** Lampiran B (struktur file baru, `tg_()`, `gemini_()`, routing tabel, satu pesan sukses, satu fungsi evaluasi, satu formatter laporan, satu kali baca sheet per request).
+
+**File:** semua file `src/*.gs`. Muncul file baru `Router.gs`, `Telegram.gs`, `Gemini.gs`. `TelegramAPI.gs` dihapus.
+
+**Tes otomatis:** jalankan ulang `tesBatch1()` dan `tesBatch2()`. Tambahkan `tesBatch3()`:
+```js
+// setiap perintah & tombol lama masih terdaftar di tabel router
+["/menu","/ringkasan","/hariini","/mingguini","/bulanini","/detail","/detailhariini",
+ "/evaluasi","/evaluasikemarin","/evaluasiminggulalu","/ekspor","/hapus","/edit","/users",
+ "/tambahuser","/hapususer","/ringkasankhusus","/detailkhusus","/cara_input","/daftar"
+].forEach(function (c) { cek_("router kenal " + c, !!cariRute_(c)); });
+// laporan bulan ini sebelum & sesudah refactor menghasilkan teks yang sama
+cek_("laporan identik", laporanBaru_ === LAPORAN_SEBELUM_REFACTOR_);
+```
+Sebelum refactor, simpan output beberapa laporan dari sheet uji ke Script Properties sebagai pembanding.
+
+**Tes manual (regresi penuh)**
+- [ ] Semua tombol di `/menu` dicoba satu per satu.
+- [ ] Catat lewat format sebaris, format multiline, bahasa bebas, dan foto struk.
+- [ ] `/edit`, `/hapus`, dan tombol 🗑️.
+- [ ] Evaluasi kemarin, minggu lalu, dan bulan lalu.
+- [ ] Ekspor CSV.
+- [ ] Alur pendaftaran user baru sampai disetujui.
+
+**Selesai jika:** semua tes lolos, checklist tercentang, dan total baris kode turun ±50%.
+
+---
+
+### Batch 4 — Tampilan + Kepribadian Meri 🟠
+
+**Tujuan:** bot lebih enak dipakai, dan setiap pesan terasa ditulis asisten pribadi, bukan sistem.
+
+**Isi**
+- Lampiran C: `editMessageText`, menu bertingkat, `setMyCommands`, tombol setelah simpan (`Edit`, `Hapus`, `Ganti Dompet`), pesan sukses ringkas.
+- Lampiran D.2: kepribadian Meri.
+  - `PERSONA_MERI` dipakai di semua prompt Gemini.
+  - Template pesan dengan 3–5 variasi per situasi.
+  - `sendChatAction: typing` menggantikan pesan "⏳ sedang menganalisis...".
+  - Sapaan sesuai waktu.
+  - `/gajian <tgl>`.
+  - Ingatan 5 pesan terakhir.
+
+**File:** `Router.gs`, `Telegram.gs`, `Gemini.gs`, `Meri.gs` (baru, kumpulan template), `Database.gs` (kolom `TglGajian`)
+
+**Tes otomatis `tesBatch4()`**
+```js
+cek_("template punya variasi", TEMPLATE_.simpan.length >= 3);
+cek_("sapaan pagi", sapaanWaktu_(new Date(2026, 0, 1, 7)).indexOf("pagi") !== -1);
+cek_("tidak ada pesan bergaya sistem tersisa", !/Berhasil Disimpan|Terjadi error|Format salah/.test(semuaTemplate_()));
+```
+
+**Tes manual**
+- [ ] `/menu` → navigasi Laporan → Bulan ini → 🔙 Kembali. Semuanya di **satu pesan yang sama**.
+- [ ] Ketik `/` → daftar perintah muncul.
+- [ ] Catat transaksi 3 kali → kalimat konfirmasinya tidak selalu sama.
+- [ ] Tombol 💳 Ganti Dompet → dompet berubah di sheet.
+- [ ] Minta evaluasi → muncul indikator "mengetik...", bukan pesan tunggu.
+- [ ] Ketik "yang tadi pakai BRI deh" setelah mencatat → transaksi terakhir pindah ke BRI.
+- [ ] Minta 2–3 orang mencoba, lalu tanya: "terasa bot atau teman?"
+
+**Selesai jika:** checklist tercentang dan tidak ada lagi pesan berbahasa sistem.
+
+---
+
+### Batch 5 — Struk & Input AI Lebih Pintar 🟡
+
+**Tujuan:** fitur yang paling sering dipakai (struk dan bahasa bebas) jadi lebih akurat dan lebih sedikit langkah.
+
+**Isi**
+- Lampiran E-7: caption foto dibaca, gambar sebagai file diterima, PDF dan screenshot m-banking, satu langkah pilih dompet dengan tebakan ⭐, tanggal dari struk, opsi pecah per item, foto buram dijawab ramah.
+- Lampiran D.1:
+  - `responseSchema`.
+  - Daftar dompet dan kategori user ikut dikirim ke AI.
+  - Beberapa transaksi dalam satu pesan.
+  - Tanggal relatif.
+  - Edit lewat balasan ("ubah jadi 30rb").
+
+**File:** `Gemini.gs`, `Router.gs`, `Main.gs`
+
+**Tes otomatis `tesBatch5()`** (bagian yang tidak memanggil Gemini)
+```js
+cek_("dompet AI dicocokkan ke daftar user", cocokkanDompet_("gopay", ["Cash","GoPay"]) === "GoPay");
+cek_("tanggal struk dipakai", tanggalTransaksi_({tanggal:"30/11/2026"}) === "30/11/2026");
+cek_("tanpa tanggal = hari ini", tanggalTransaksi_({}) === hariIni_());
+```
+
+**Tes manual: kalimat dan gambar uji** (simpan sebagai daftar tetap, ulangi setiap ada perubahan prompt)
+- [ ] `kopi 20rb sama roti 15rb pake bri` → 2 transaksi, keduanya BRI.
+- [ ] `kemarin isi bensin 50rb` → tanggal kemarin.
+- [ ] `gajian 5jt masuk jago` → Masuk, Jago.
+- [ ] `tadi jajan boba 20k` → Keluar, Cash.
+- [ ] Balas pesan transaksi dengan `ubah jadi 30rb` → nominal berubah.
+- [ ] Foto struk Indomaret → total benar, tebakan dompet sesuai metode bayar.
+- [ ] Foto struk + caption `pake BRI` → langsung tersimpan ke BRI.
+- [ ] Struk dikirim sebagai **file** → terbaca.
+- [ ] Screenshot bukti transfer masuk → jenis Masuk.
+- [ ] PDF invoice → terbaca.
+- [ ] Foto bukan struk (misalnya foto kucing) → Meri menjawab ramah, tanpa error teknis.
+
+Target: minimal 9 dari 11 kasus benar.
+
+**Selesai jika:** `tesBatch5()` lolos dan target kasus manual tercapai.
+
+---
+
+### Batch 6 — Cari Transaksi + Pembanding 🟡
+
+**Tujuan:** user bisa bertanya "kemarin habis makan berapa?" dan mendapat total beserta pembandingnya.
+
+**Isi:** Lampiran E-1. Fungsi inti `hitungPeriode_(rows, kata, periode)` dan `periodeSebelumnya_(periode)` dibuat di sini dan dipakai ulang oleh batch 7–8.
+
+**File:** `Report.gs`, `Router.gs`, `Gemini.gs` (tipe `cari`)
+
+**Tes otomatis `tesBatch6()`** (data palsu di memori, tidak perlu sheet)
+```js
+var rows = [
+  {tanggalRaw:"30/11/2026", jenis:"keluar", nominal:25000, kategori:"Makan", detail:"Nasi padang"},
+  {tanggalRaw:"30/11/2026", jenis:"keluar", nominal:22000, kategori:"Kopi",  detail:"Kopi susu"},
+  {tanggalRaw:"29/11/2026", jenis:"keluar", nominal:40000, kategori:"Makan", detail:"Bakso"}
+];
+var hasil = hitungPeriode_(rows, "makan", rentang_("kemarin", new Date(2026, 11, 1)));
+cek_("total makan kemarin", hasil.total === 25000);
+cek_("cocok ke detail juga", hitungPeriode_(rows, "bakso", rentang_("bulanini", new Date(2026, 10, 30))).total === 40000);
+cek_("pembanding hari sebelumnya", hitungPeriode_(rows, "makan", periodeSebelumnya_(rentang_("kemarin", new Date(2026, 11, 1)))).total === 40000);
+cek_("bulan ini vs rentang sama bulan lalu",
+     periodeSebelumnya_(rentang_("bulanini", new Date(2026, 11, 10))).akhir.getDate() === 10);
+cek_("minggu dimulai Senin", rentang_("mingguini", new Date(2026, 11, 3)).awal.getDay() === 1);
+```
+
+**Tes manual**
+- [ ] `/cari makan kemarin`, `/cari kopi mingguini`, `/cari bensin 11-2026`, dan `/cari makan 01-11-2026` → total dan pembanding benar (cocokkan dengan filter manual di sheet).
+- [ ] Ketik "kemarin habis makan berapa?" → hasilnya sama dengan `/cari makan kemarin`.
+- [ ] Tombol `[Minggu ini] [Bulan ini]` di hasil pencarian → periode berganti di pesan yang sama.
+- [ ] Kata kunci yang tidak ada → Meri menjawab ramah.
+
+**Selesai jika:** `tesBatch6()` lolos dan angka manual cocok dengan sheet.
+
+---
+
+### Batch 7 — Budget + Meri Cerewet + Peringatan 🟢
+
+**Tujuan:** Meri memperingatkan sebelum dan sesudah overbudget, dan berkomentar saat pengeluaran naik, walaupun budget tidak diatur.
+
+**Isi:** Lampiran E-2 (budget), E-3 (pembanding otomatis dan `/cerewet`), E-4 (saldo minus, transaksi tidak biasa, kemungkinan dobel).
+
+**File:** `Meri.gs`, `Database.gs` (sheet `Budget`, kolom `Cerewet`), `Router.gs`
+
+**Tes otomatis `tesBatch7()`**
+```js
+cek_("80% memicu peringatan",   statusBudget_(1200000, 1500000, 15, 31).level === "hampir");
+cek_("lewat 100%",              statusBudget_(1550000, 1500000, 20, 31).level === "lewat");
+cek_("proyeksi laju",           statusBudget_(600000, 1500000, 10, 31).proyeksi === 1860000);
+cek_("naik 20% & >=20rb -> komentar", perluKomentar_(180000, 120000) === true);
+cek_("naik besar tapi nominal kecil -> diam", perluKomentar_(15000, 5000) === false);
+cek_("cerewet off -> diam", komentarSetelahSimpan_(tx, {Cerewet:"off"}) === null);
+cek_("maks 1 komentar per kategori per hari", komentarKeduaHariIni_() === null);
+cek_("saldo minus terdeteksi", peringatanSaldo_({Gopay:-15000}, "Gopay") !== null);
+```
+
+**Tes manual**
+- [ ] `/budget kopi 300rb` → `/budget` menampilkan progress bar.
+- [ ] Catat kopi sampai melewati 80% → peringatan "tinggal 20%".
+- [ ] Catat kopi sampai melewati 100% → "budget kopi jebol".
+- [ ] Besoknya catat kopi lagi → "sudah overbudget dari kemarin...".
+- [ ] Tanpa budget, kategori naik ≥20% dibanding bulan lalu → komentar pembanding muncul **sekali** dalam sehari.
+- [ ] `/cerewet off` → tidak ada komentar sama sekali.
+- [ ] Catat pengeluaran dari dompet yang saldonya kurang → peringatan saldo minus.
+- [ ] Catat transaksi yang sama 2 kali dalam 10 menit → muncul tanya "dobel?".
+
+**Selesai jika:** semua tes lolos, checklist tercentang, dan Meri tidak terasa spam setelah dipakai 3 hari.
+
+---
+
+### Batch 8 — Tanya Meri "Beli Nggak Ya?" 🟢
+
+**Tujuan:** Meri memberi saran beli/tunda/jangan berdasarkan data keuangan user.
+
+**Isi:** Lampiran E-5. Vonis ditentukan kode; Gemini hanya menuliskan jawabannya.
+
+**File:** `Meri.gs`, `Gemini.gs` (tipe `konsultasi`), `Router.gs`
+
+**Tes otomatis `tesBatch8()`** (vonis harus pasti, tanpa AI)
+```js
+cek_("harga > saldo akhir bulan -> jangan", vonis_({harga:800000, saldoProyeksi:500000, surplusRata:1000000}) === "jangan");
+cek_("budget terkait lewat -> tunda",       vonis_({harga:100000, saldoProyeksi:3000000, surplusRata:1000000, budgetLewat:true}) === "tunda");
+cek_("kecil & aman -> gas",                 vonis_({harga:54000,  saldoProyeksi:3000000, surplusRata:1200000}) === "gas");
+cek_("langganan dihitung per bulan",        vonis_({harga:54000, rutin:true, saldoProyeksi:3000000, surplusRata:100000}) === "tunda");
+```
+
+**Tes manual**
+- [ ] "aku beli sepatu 800rb nggak ya?" dengan data boros → jawaban "no no yaa" + angka asli dari sheet.
+- [ ] "langganan netflix 54rb boleh?" dengan data surplus → "gas".
+- [ ] "beli hp nggak ya?" (tanpa harga) → Meri menanyakan harga.
+- [ ] Angka di jawaban dicocokkan dengan sheet → tidak ada angka karangan.
+- [ ] Tombol `[✅ Jadi beli, catat]` → transaksi tersimpan.
+
+**Selesai jika:** tes lolos dan 5 kali percobaan tidak ada angka yang dikarang.
+
+---
+
+### Batch 9 — Input Voice Note 🔵
+
+**Tujuan:** user bisa mencatat, mencari, dan bertanya lewat suara.
+
+**Isi:** Lampiran E-6 bagian A.
+
+**File:** `Main.gs`/`Router.gs` (deteksi `voice`), `Telegram.gs` (`getTelegramFile_`), `Gemini.gs` (input audio)
+
+**Tes otomatis `tesBatch9()`**
+```js
+cek_("voice > 60 detik ditolak ramah", tanganiVoice_({duration: 75}).ditolak === true);
+cek_("mime audio benar", mimeVoice_({mime_type: "audio/ogg"}) === "audio/ogg");
+```
+
+**Tes manual** (rekam dengan suara asli, termasuk suasana agak bising)
+- [ ] "tadi beli bensin tiga puluh ribu pakai cash" → Keluar 30.000 Cash, dan Meri menyebut ulang yang dia dengar.
+- [ ] "makan siang dua lima pakai BRI terus kopi delapan belas ribu" → 2 transaksi.
+- [ ] "kemarin habis makan berapa ya" → hasil pencarian.
+- [ ] "aku beli sepatu delapan ratus ribu nggak ya" → konsultasi.
+- [ ] Voice note 70 detik → diminta dipecah.
+- [ ] Gumaman tidak jelas → Meri bertanya ulang.
+
+**Selesai jika:** minimal 5 dari 6 kasus benar.
+
+---
+
+### Batch 10 — Balasan Voice Note 🔵
+
+**Tujuan:** Meri bisa membalas dengan suara.
+
+**Persiapan:** aktifkan Google Cloud Text-to-Speech API di Google Cloud project yang terhubung ke Apps Script. Cek kuota gratis dan tarifnya dulu.
+
+**Isi:** Lampiran E-6 bagian B.
+
+**File:** `Telegram.gs` (`sendVoice`), `Meri.gs` (`suaraMeri_`), `Database.gs` (kolom `Suara`)
+
+**Tes otomatis `tesBatch10()`**
+```js
+cek_("voice dibalas voice",        modeBalas_({dariVoice:true,  Suara:""})    === "suara");
+cek_("teks dibalas teks",          modeBalas_({dariVoice:false, Suara:""})    === "teks");
+cek_("/suara on selalu suara",     modeBalas_({dariVoice:false, Suara:"on"})  === "suara");
+cek_("ringkas untuk suara",        kalimatInti_("A. B. C. D.").split(".").length <= 3);
+cek_("TTS gagal -> tetap teks",    balasDenganFallback_(ttsPalsuGagal_).terkirim === "teks");
+```
+
+**Tes manual**
+- [ ] Kirim voice note → balasan berupa **bubble voice note**, plus teks detail.
+- [ ] Kirim teks → balasan teks saja.
+- [ ] `/suara on` → teks pun dibalas dengan suara.
+- [ ] Laporan bulanan tidak dibacakan seluruhnya.
+- [ ] Matikan API TTS sementara → pesan teks tetap sampai.
+- [ ] Suara terdengar natural berbahasa Indonesia.
+
+**Selesai jika:** checklist tercentang.
+
+---
+
+## 5. Lampiran Spesifikasi
+
+### Lampiran A — Daftar Bug
+
+Urut dari dampak terbesar.
+
+- **A-1. Fungsi ganda di beberapa file.** Apps Script menggabungkan semua `.gs` dalam satu namespace. Kalau ada dua fungsi bernama sama, yang dipakai adalah yang dimuat terakhir, dan urutannya tidak pasti. Fungsi ganda: `simpanBaris_`, `generateTokenTransaksi_` (3 kali), `handleHapusTransaksi_`, `handleTambahUser_`, `notifikasiPendaftaranToAdmin_`.
+  - Versi `handleHapusTransaksi_` di `Database.gs` membaca pemilik dari kolom Detail (`raw[i][7]`), bukan ChatID (`[8]`), dan tidak mencocokkan token. Jika versi ini yang aktif, user biasa tidak bisa menghapus transaksinya sendiri.
+- **A-2. Jenis transaksi salah terdeteksi.** `normalizeJenis_` mencari substring `"in"`/`"out"`. Akibatnya `bensin 30000 cash` atau `kemarin 25000 gopay` tercatat sebagai **Masuk**. Perbaikan: cocokkan kata utuh (`masuk`, `in`, `keluar`, `out`).
+- **A-3. Celah hak akses.**
+  - Admin bisa menurunkan Superadmin/Admin menjadi user lewat tombol `setr_`.
+  - `/hapususer` oleh admin bisa menghapus Superadmin.
+  - `reject_reg_` tidak memeriksa role pemanggil.
+  - Aturan: admin hanya boleh mengubah/menghapus user yang role-nya `user`.
+- **A-4. `callback_data` melebihi 64 byte.** Telegram menolak tombol jika datanya lebih dari 64 byte. Contoh: `save_struk_Keluar_<dompet>_<nominal>_<kategori>_<detail>` dan `appr_role_superadmin_<id>_<username>_<nama>`. Karena `muteHttpExceptions`, kegagalannya tidak terlihat. Selain itu `split("_")` salah memotong data jika username mengandung `_`.
+  - Perbaikan: simpan data sementara di `CacheService` dan kirim ID pendek saja, misalnya `struk:K7X2`.
+- **A-5. `/users` mengirim `[object Object]`.** `handleListUsers_` mengembalikan objek `{pesan, keyboard}`, tetapi perintah `/users` memanggil `sendMessage` biasa.
+- **A-6. Laporan detail khusus menampilkan "undefined".** Di `Report.gs`, variabel `garis` dipakai sebelum dideklarasikan.
+- **A-7. `getSpreadsheet_` tidak ada.** Kode jatuh ke `getActiveSpreadsheet()`, sedangkan bagian lain memakai `openByUrl(SS_URL)`. Jika script tidak terikat ke sheet, ini error.
+- **A-8. Tidak ada `LockService`.** Dua pesan yang masuk hampir bersamaan bisa menulis ke baris kosong yang sama atau menghasilkan ID kembar.
+- **A-9. Teks tidak di-escape untuk HTML.** Detail, nama, atau balasan AI yang mengandung `<`, `>`, `&` membuat pesan gagal terkirim tanpa kabar.
+- **A-10. Tombol tidak dijawab.** `answerCallbackQuery` tidak pernah dipanggil, jadi ikon loading di tombol terus berputar. Tombol `cancel_struk` juga tidak ditangani.
+- **A-11. Header `ensureSheets_` tidak cocok.** Header otomatis tidak memiliki kolom `Token`, padahal data ditulis 11 kolom.
+- **A-12. Tanda selisih di evaluasi terbalik.** `getRekapPeriodeEvaluasi_` menghitung `selisih = keluar - masuk`, sedangkan laporan lain memakai `masuk - keluar`.
+
+### Lampiran B — Penyederhanaan Kode
+
+Target: ±2.500 baris menjadi ±1.200 baris dengan perilaku yang sama.
+
+**Struktur file baru**
+
+| File | Isi |
+|------|-----|
+| `Config.gs` | Properti + konstanta kolom (`COL = {ID:0, TOKEN:1, ...}`) |
+| `Main.gs` | `doPost` pendek: ambil user, lalu teruskan ke router |
+| `Router.gs` | Tabel perintah & tombol (pengganti if-else panjang) |
+| `Telegram.gs` | `tg_(method, payload)`, `kirim_`, `editPesan_`, `jawabTombol_`, `esc_` |
+| `Gemini.gs` | `gemini_(prompt, file, schema)` + prompt (struk, teks bebas, evaluasi) |
+| `Database.gs` | Baca/tulis sheet, user, satu `simpanBaris_` |
+| `Report.gs` | Satu `formatLaporan_` untuk laporan biasa, khusus, dan pencarian |
+| `Meri.gs` | Template pesan Meri dan komentar setelah transaksi |
+| `Tes.gs` | Tes otomatis per batch |
+
+**Langkah utama**
+
+1. Hapus semua fungsi ganda. Satu fungsi, satu tempat.
+2. Satu helper `gemini_()` menggantikan 3 salinan kode `UrlFetchApp` ke Gemini.
+3. Satu helper `tg_()` menggantikan `sendMessage`, `sendMessageWithKeyboard`, `sendTelegramDocument`.
+4. Routing pakai tabel, contoh:
+   ```js
+   var LAPORAN = {
+     btn_ringkasan_hariini: ["hariini", false],
+     btn_detail_bulanini:   ["bulanini", true],
+     "/hariini":            ["hariini", false]
+   };
+   ```
+5. Satu `pesanTersimpan_(tx)` untuk pesan sukses (sekarang ada 3 salinan: manual, AI, struk).
+6. Satu `kirimEvaluasi_(chatId, user, periode)` (sekarang ada 6 salinan: 3 tombol + 3 perintah).
+7. Helper `isAdmin_(user)` dan `bolehKelola_(pemanggil, target)` untuk semua cek role.
+8. `getRekapPeriodeEvaluasi_`: hitung rentang tanggal dulu, lalu satu loop (sekarang ada 3 loop yang hampir sama).
+9. `handleLaporanKhusus_` memakai `formatLaporan_` yang sama.
+10. Baca sheet sekali per request, lalu teruskan hasilnya (sekarang `getDashboardRows_` dipanggil 2–3 kali per laporan).
+
+### Lampiran C — Perbaikan Tampilan (UX)
+
+- **Edit pesan yang sama.** Tombol menu memakai `editMessageText`, sehingga chat tidak dipenuhi pesan baru.
+- **Menu bertingkat.** Menu utama cukup beberapa tombol:
+  ```
+  [📊 Laporan]   [💡 Evaluasi]
+  [🔍 Cari]      [💰 Budget]
+  [📥 Ekspor]    [❓ Panduan]
+  [👥 Admin]     (khusus admin)
+  ```
+  Setiap tombol membuka submenu (Hari ini / Minggu ini / Bulan ini) dengan tombol `🔙 Kembali`. Tombol Cari dan Budget baru aktif setelah batch 6 dan 7.
+- **Daftar perintah resmi.** Panggil `setMyCommands` sekali, supaya daftar perintah muncul saat user mengetik `/`.
+- **Tombol setelah simpan:** `[✏️ Edit] [🗑️ Hapus] [💳 Ganti Dompet]`. Ganti dompet tidak perlu mengetik ulang.
+- **Pesan sukses lebih ringkas:**
+  ```
+  ✅ Keluar Rp 25.000 • Cash
+  🍜 Makan — Nasi padang
+  🏷️ A7X9K
+  ```
+  Format `/edit ...` panjang cukup muncul jika user menekan tombol Edit.
+- **Tombol loading selesai.** Selalu panggil `answerCallbackQuery`.
+
+### Lampiran D — AI (Gemini) & Kepribadian Meri
+
+#### D.1 Pemanfaatan AI
+
+- **JSON schema.** Pakai `responseSchema` agar output AI selalu valid. Hapus pembersihan ```` ```json ```` manual.
+- **Konteks user di prompt.** Kirim daftar dompet dan kategori milik user. AI memilih dari daftar tersebut, sehingga nama tidak berbeda-beda (`gopay`, `Gopay`, `GoPay`).
+- **Beberapa transaksi dalam satu pesan.** "kopi 20rb sama roti 15rb pake bri" menjadi 2 transaksi. Output AI berupa array.
+- **Tanggal relatif.** "kemarin", "tadi malam", "senin lalu" diubah ke tanggal pasti.
+- **Struk lebih pintar.** Lihat E-7.
+- **Edit lewat balasan.** User membalas pesan transaksi dengan "ubah jadi 30rb" atau "itu pake bri". AI mengubah transaksi tersebut.
+- **Pertanyaan data.** "kemarin habis makan berapa?" dideteksi AI sebagai pencarian. Lihat E-1.
+- **Konsultasi belanja.** "aku beli ini nggak ya?" dijawab dari data keuangan user. Lihat E-5.
+- **Privasi dan biaya.** AI hanya membaca maksud pesan. Perhitungan total tetap dilakukan di kode, bukan dengan mengirim seluruh data transaksi ke Gemini.
+
+#### D.2 Kepribadian Meri: Asisten Pribadi, Bukan Bot
+
+Prinsip utama: setiap pesan Meri harus terasa ditulis oleh teman yang paham keuangan dan kenal user. Pesan tidak boleh terdengar seperti keluaran sistem. Prinsip ini berlaku untuk semua fitur.
+
+**Sifat Meri**
+
+- Hangat, santai, dan sedikit jahil. Memanggil user dengan nama depannya.
+- Jujur soal uang. Berani bilang "no no yaa", tapi tidak menghakimi atau menceramahi.
+- Ikut senang saat user hemat, dan ikut prihatin saat user boros. Meri tidak hanya melapor angka.
+- Ringkas. Satu pesan berisi satu inti, maksimal 3–4 kalimat, kecuali laporan.
+- Emoji secukupnya, 1–2 per pesan, tidak di setiap kalimat.
+
+**Hal yang dihindari**
+
+| Gaya bot ❌ | Gaya Meri ✅ |
+|-------------|--------------|
+| "🎉 Catatan Berhasil Disimpan!" | "Oke, makan siang 25rb udah aku catat ya 🍜" |
+| "❌ Terjadi error: Cannot read property..." | "Aduh, aku lagi error nih. Coba kirim sekali lagi ya?" |
+| "⚠️ Format salah." | "Hmm, aku kurang nangkep. Maksudnya keluar 25rb pakai cash?" |
+| "⏳ Meri sedang menganalisis..." (pesan baru) | Indikator *"Meri sedang mengetik..."* (`sendChatAction: typing`) |
+| "📭 Belum ada data transaksi." | "Hari ini masih bersih nih, belum ada yang keluar. Tumben 😄" |
+| Pesan yang persis sama setiap kali | Minimal 3–5 variasi kalimat per situasi |
+
+**Sadar konteks**
+
+- **Waktu.** Menyesuaikan sapaan dengan pagi, siang, atau malam. Tahu hari gajian, akhir bulan, dan akhir pekan. Contoh: "Udah tanggal 27, tahan dulu ya sampai gajian 💪"
+- **Tanggal gajian.** Diatur dengan `/gajian 25` (disimpan di sheet `Users`, kolom baru `TglGajian`). Jika belum diatur, Meri menebak dari tanggal pemasukan terbesar bulan lalu.
+- **Ingatan percakapan.** Simpan 5 pesan terakhir per user di `CacheService` (berlaku 6 jam). Dengan ini user bisa bilang "yang tadi pakai BRI deh" atau "jadi gimana, beli nggak?", dan Meri paham maksudnya.
+- **Ingatan kebiasaan.** Meri tahu kategori favorit, dompet yang paling sering dipakai, dan rata-rata pengeluaran harian user. Data ini dihitung dari sheet, bukan dari ingatan AI. Contoh: "Kopi lagi? Ini yang ketiga minggu ini lho ☕"
+- **Tidak mengulang.** Teguran yang sama tidak diulang di hari yang sama (lihat E-3).
+
+**Inisiatif (Meri yang menyapa duluan)**
+
+Meri menyapa duluan lewat trigger waktu. Semua inisiatif bisa dimatikan dengan `/cerewet off`.
+
+- Pengingat malam jika belum ada catatan hari itu.
+- "Selamat gajian! 🎉 Mau langsung sisihkan buat tabungan?" saat ada pemasukan besar.
+- Rekap singkat setiap Senin pagi.
+
+**Satu system prompt untuk semua panggilan Gemini**
+
+Simpan di `Gemini.gs` sebagai `PERSONA_MERI` dan pakai di semua prompt (teks bebas, struk, evaluasi, konsultasi, komentar cerewet), supaya Meri tidak berganti kepribadian antar fitur:
+
+```text
+Kamu adalah Meri, asisten keuangan pribadi {nama}. Kamu teman dekatnya, bukan bot.
+Bahasa: Indonesia santai sehari-hari (aku/kamu), boleh sedikit bercanda.
+Jujur soal uang. Kalau boros, bilang dengan hangat tanpa menceramahi.
+Pakai hanya angka yang diberikan di DATA. Jangan mengarang angka.
+Jawab maksimal 4 kalimat kecuali diminta detail. Emoji maksimal 2.
+Jangan pakai format markdown (**, #). Jangan sebut dirimu AI atau model bahasa.
+Waktu sekarang: {hari}, {tanggal} {jam} WIB. Tanggal gajian user: {tgl_gajian}.
+Percakapan terakhir: {riwayat_5_pesan}
+```
+
+**Template vs Gemini**
+
+- Pesan cepat dan sering (konfirmasi simpan, hapus, error) memakai **template lokal dengan banyak variasi**. Ini instan dan gratis.
+- Pesan yang butuh empati atau penalaran (evaluasi, konsultasi, curhat, level `bawel`) memakai **Gemini + `PERSONA_MERI`**.
+- Laporan dan tabel tetap rapi dan ber-angka, tapi dibuka dengan satu kalimat Meri. Contoh: "Minggu ini lumayan terkendali, cuma Makan yang agak bengkak 👀"
+
+### Lampiran E — Spesifikasi Fitur
+
+#### E-1. Cari Transaksi (kategori / nama + periode + pembanding)
+
+Tujuan: melihat total pengeluaran untuk satu kategori atau kata kunci pada periode tertentu, beserta pembanding dengan periode sebelumnya.
+
+**Cara pakai**
+
+```
+/cari makan kemarin
+/cari kopi mingguini
+/cari indomaret bulanini
+/cari bensin 11-2026
+/cari makan 01-11-2026
+```
+
+Bahasa bebas juga bisa (via AI): *"kemarin habis makan berapa?"*, *"bulan ini jajan kopi berapa kali?"*
+
+**Logika**
+
+1. Kata kunci dicocokkan ke kolom **Kategori** atau **Detail** (huruf besar/kecil diabaikan).
+2. Periode: `hariini`, `kemarin`, `mingguini`, `minggulalu`, `bulanini`, `bulanlalu`, `DD-MM-YYYY`, `MM-YYYY`. Tanpa periode berarti bulan ini.
+3. Pembanding otomatis memakai periode sebelumnya dengan panjang yang sama:
+   - kemarin dibandingkan dengan hari sebelumnya,
+   - minggu ini (Senin sampai hari ini) dibandingkan dengan rentang hari yang sama minggu lalu,
+   - bulan ini (tanggal 1 sampai hari ini) dibandingkan dengan tanggal 1 sampai tanggal yang sama bulan lalu.
+4. Untuk AI: Gemini hanya mengeluarkan `{"tipe":"cari","kata":"makan","periode":"kemarin"}`. Perhitungan memakai fungsi yang sama dengan `/cari`.
+
+**Contoh output**
+
+```
+🔍 "makan" • Kemarin (30/11/2026)
+──────────────────────────
+🔴 Nasi padang      Rp 25.000  • Cash
+🔴 Bakso            Rp 18.000  • BRI
+🔴 Kopi susu        Rp 22.000  • Gopay
+──────────────────────────
+Total : Rp 65.000 (3 transaksi)
+Hari sebelumnya : Rp 40.000
+📈 Naik Rp 25.000 (+62%)
+```
+
+Tombol di bawahnya: `[Minggu ini] [Bulan ini] [Bulan lalu]` untuk mengganti periode tanpa mengetik ulang.
+
+#### E-2. Budget per Kategori + Peringatan Meri
+
+**Sheet baru `Budget`:** `ChatID | Kategori | Limit | Periode`. Periode default: bulanan.
+
+**Perintah**
+
+```
+/budget                  -> lihat semua budget + sisa + progress bar
+/budget makan 1500000    -> set budget makan per bulan
+/budget kopi 300rb       -> nominal gaya bebas diterima
+/budget hapus kopi
+```
+
+**Tampilan `/budget`**
+
+```
+💰 BUDGET DESEMBER 2026
+Makan  ████████░░  80%  Rp 1.200.000 / 1.500.000
+Kopi   ██████████ 112%  Rp   336.000 /   300.000 ⚠️
+Bensin ███░░░░░░░  30%  Rp   150.000 /   500.000
+```
+
+**Peringatan setelah input transaksi**
+
+Setelah transaksi kategori X disimpan, hitung total kategori X bulan ini:
+
+| Kondisi | Contoh pesan Meri |
+|---------|-------------------|
+| Mencapai 80% | "Budget makanmu tinggal 20% lagi nih, masih 12 hari menuju gajian. Pelan-pelan ya 🙏" |
+| Lewat 100% (pertama kali) | "Waduh, budget kopi bulan ini sudah jebol Rp 36.000 😵" |
+| Masih lewat, hari berikutnya | "Sepertinya kamu sudah overbudget kopi dari kemarin... sudah Rp 336.000 dari Rp 300.000 lho" |
+| Laju terlalu cepat | "Baru tanggal 10 tapi budget makan sudah terpakai 60%. Kalau begini terus, akhir bulan bisa lewat ±Rp 800.000" |
+
+Proyeksi laju: `terpakai / hari_berjalan × jumlah_hari_bulan`.
+
+#### E-3. Pembanding Otomatis Tanpa Budget (Meri yang Cerewet)
+
+Muncul setelah transaksi disimpan, walaupun user tidak mengatur budget.
+
+**Aturan**
+
+1. Bandingkan total kategori X **bulan ini (tanggal 1 sampai hari ini)** dengan **bulan lalu pada rentang tanggal yang sama**. Lakukan juga untuk minggu ini dengan minggu lalu.
+2. Tampilkan komentar hanya jika:
+   - kenaikan ≥ 20%, **dan**
+   - selisihnya ≥ Rp 20.000 (supaya tidak cerewet untuk nominal kecil).
+3. Maksimal satu komentar per kategori per hari. Simpan penanda di `CacheService` (kunci `cerewet:<chatId>:<kategori>`, berlaku 24 jam).
+4. Jika budget kategori ada, peringatan budget (E-2) lebih diutamakan daripada pembanding.
+
+**Contoh pesan**
+
+- "Pengeluaran kopimu bulan ini sudah Rp 180.000, lebih banyak Rp 60.000 dari periode yang sama bulan lalu ☕"
+- "Minggu ini jajan sudah 5 kali, minggu lalu cuma 2 kali. Lagi banyak pikiran ya? 😅"
+- Bisa juga memuji: "Bensin bulan ini lebih hemat 30% dari bulan lalu, mantap! 👍"
+
+**Teks pesan:** pakai template lokal dengan beberapa variasi acak (cepat dan gratis). Gemini hanya dipakai jika user memilih level `bawel`.
+
+**Level kecerewetan** (disimpan per user di sheet `Users`, kolom baru `Cerewet`):
+
+```
+/cerewet off      -> tanpa komentar
+/cerewet normal   -> hanya budget + kenaikan besar (default)
+/cerewet bawel    -> semua komentar, teks dibuat Gemini agar lebih variatif
+```
+
+Angka ambang (20% dan Rp 20.000) adalah tebakan awal. Sesuaikan setelah batch 7 dipakai beberapa hari.
+
+#### E-4. Peringatan Tambahan Setelah Input
+
+Dipicu dengan cara yang sama seperti E-3:
+
+- **Saldo dompet minus.** "Saldo Gopay jadi -Rp 15.000. Salah pilih dompet, atau ada pemasukan yang belum dicatat?" Ini juga membantu menemukan input yang salah.
+- **Transaksi tidak biasa.** Nominal > 3× rata-rata kategori tersebut: "Rp 450.000 untuk makan? Lebih besar dari biasanya. Ada acara? 🎉"
+- **Kemungkinan dobel.** Nominal, dompet, dan kategori sama dalam 10 menit: "Ini bukan transaksi dobel kan?" dengan tombol `[🗑️ Hapus yang baru]`.
+
+#### E-5. Tanya Meri: "Aku beli ini nggak ya?"
+
+User bertanya bebas, dan Meri menjawab **berdasarkan data keuangan user sendiri**, bukan saran umum.
+
+**Contoh pertanyaan**
+
+- "Menurutmu aku beli sepatu 800rb nggak ya dengan keuanganku sekarang?"
+- "Boleh nggak aku langganan Netflix 54rb sebulan?"
+- "Weekend ini mau staycation 1,5jt, aman nggak?"
+
+**Alur**
+
+1. Teks bebas masuk ke Gemini. AI mengenali tipe baru:
+   `{"tipe":"konsultasi","barang":"sepatu","harga":800000,"kategori":"Belanja","rutin":false}`
+   Jika harga tidak disebut, Meri bertanya dulu: "Harganya kira-kira berapa?"
+2. Kode (bukan AI) menghitung fakta dari sheet milik user:
+   - total saldo sekarang dan saldo per dompet,
+   - pemasukan & pengeluaran bulan ini (sampai hari ini) dan bulan lalu,
+   - rata-rata surplus 3 bulan terakhir,
+   - sisa hari sampai akhir bulan dan proyeksi pengeluaran (laju harian × sisa hari),
+   - status budget kategori terkait (jika ada, dari E-2),
+   - 3 kategori pengeluaran terbesar bulan ini dan kenaikannya dibanding bulan lalu.
+3. Kode menentukan **vonis** dengan aturan sederhana, supaya keputusan tidak dikarang AI:
+
+   | Kondisi | Vonis |
+   |---------|-------|
+   | Harga > saldo setelah proyeksi akhir bulan | ❌ Jangan dulu |
+   | Budget kategori terkait sudah lewat, atau pengeluaran bulan ini naik > 20% dari bulan lalu | 🤔 Tunda |
+   | Harga ≤ 30% dari rata-rata surplus bulanan dan saldo aman | ✅ Gas |
+   | Selain itu | 🤔 Tunda |
+
+   Untuk langganan (`rutin: true`), harga dihitung per bulan dan dibandingkan dengan surplus bulanan.
+4. Gemini menerima **ringkasan angka + vonis**, lalu menuliskannya dengan gaya Meri. Prompt mewajibkan Meri memakai vonis dari kode dan hanya menyebut angka yang diberikan.
+5. Data yang dikirim ke Gemini hanya ringkasan angka di atas, **bukan** daftar transaksi mentah.
+
+**Contoh jawaban**
+
+> ❌ **No no yaa** 🙅‍♀️
+> Pengeluaranmu bulan lalu Rp 4,8 juta, padahal pemasukan cuma Rp 4,5 juta. Bulan ini juga sudah Rp 3,2 juta padahal baru tanggal 18, terbanyak di Makan (Rp 1,4 juta, naik 35%).
+> Kalau beli sepatu 800rb sekarang, saldo akhir bulanmu tinggal ±Rp 150.000.
+> 💡 Coba sisihkan Rp 200.000 per minggu, bulan depan sepatunya bisa kebeli tanpa ngutang ke diri sendiri 😉
+
+> ✅ **Gas, aman kok!**
+> Tiga bulan terakhir kamu rata-rata surplus Rp 1,2 juta. Netflix 54rb/bulan cuma 4,5% dari itu.
+
+**Tombol setelah jawaban**
+
+```
+[✅ Jadi beli, catat]  [⏰ Ingatkan minggu depan]  [🎯 Jadikan target tabungan]
+```
+
+- *Jadi beli, catat*: langsung menyimpan transaksi dengan nominal dan kategori dari pertanyaan.
+- *Ingatkan minggu depan*: Meri menanyakan lagi lewat trigger harian, dengan data terbaru.
+- *Jadikan target tabungan*: masuk ke fitur target tabungan (bagian 6). Tombol ini baru muncul setelah fitur tersebut dibuat.
+
+**Catatan:** tambahkan satu baris kecil di bawah jawaban: "Saran Meri berdasarkan catatanmu di bot ini saja." Data yang tidak dicatat tidak ikut dihitung.
+
+Angka ambang di tabel vonis (30% dan 20%) adalah tebakan awal. Sesuaikan setelah batch 8 dicoba dengan data asli.
+
+#### E-6. Voice Note: Ngomong ke Meri, Meri Balas Pakai Suara
+
+**A. Input lewat voice note (batch 9)**
+
+User mengirim voice note, misalnya *"Mer, tadi beli bensin tiga puluh ribu pakai cash, terus makan siang dua lima pakai BRI"*.
+
+1. `doPost` mendeteksi `update.message.voice` (atau `audio`).
+2. Unduh file lewat `getFile`, sama seperti foto struk (`getTelegramImageBlob_` diganti nama menjadi `getTelegramFile_`).
+3. Kirim audio ke Gemini sebagai `inline_data` dengan `mime_type: "audio/ogg"`. Voice note Telegram berformat OGG/Opus, dan Gemini bisa membacanya langsung tanpa konversi.
+4. Gemini memakai **prompt dan schema yang sama** dengan teks bebas. Hasilnya bisa berupa transaksi (bisa lebih dari satu), pencarian (E-1), konsultasi (E-5), atau obrolan biasa. Tidak perlu jalur logika baru.
+5. Meri membalas dengan menyebut ulang apa yang dia dengar, supaya salah dengar mudah ketahuan:
+   "Oke, aku dengarnya: bensin 30rb (Cash) dan makan siang 25rb (BRI). Udah aku catat ya 👍"
+   Tombol `[✏️ Edit] [🗑️ Hapus]` tetap muncul.
+
+Batasan:
+- Durasi voice note maksimal 60 detik (`voice.duration`). Lebih dari itu, Meri minta dipecah. Tujuannya supaya respons tidak lambat dan tidak melewati batas waktu Apps Script.
+- Jika suara tidak jelas, Meri bertanya: "Maaf, tadi kurang jelas. Nominalnya berapa ya?"
+
+**B. Meri membalas dengan voice note (batch 10)**
+
+Aturan agar tidak mengganggu:
+- Default: Meri membalas dengan suara **hanya jika user mengirim voice note** (ikut gaya user).
+- `/suara on` artinya selalu membalas dengan suara juga. `/suara off` artinya selalu teks. Pengaturan disimpan di sheet `Users`, kolom baru `Suara`.
+- Isi suara cukup inti percakapan, maksimal ±2 kalimat. Tabel, token, dan angka detail tetap dikirim sebagai **teks** di pesan yang sama atau sesudahnya. Laporan panjang tidak dibacakan.
+
+Pilihan teknologi suara (text-to-speech):
+
+| Pilihan | Hasil di Telegram | Catatan |
+|---------|-------------------|---------|
+| **Google Cloud Text-to-Speech** (disarankan) | Bubble voice note asli (`sendVoice`) | Bisa langsung menghasilkan `OGG_OPUS`, format yang dibutuhkan `sendVoice`. Tersedia suara bahasa Indonesia. Perlu mengaktifkan API di Google Cloud project; cek kuota gratis dan tarif sebelum dipakai. |
+| Gemini TTS | File audio biasa (`sendAudio`), bukan bubble voice note | Output berupa PCM mentah. Bisa dibungkus header WAV di kode, tapi Apps Script tidak bisa mengubahnya ke OGG/Opus. |
+
+Alur (Cloud TTS):
+1. Meri menyusun jawaban teks seperti biasa (template atau Gemini + `PERSONA_MERI`).
+2. Ambil kalimat inti, lalu kirim ke Cloud TTS (`audioEncoding: "OGG_OPUS"`, `languageCode: "id-ID"`).
+3. Ubah hasil base64 menjadi blob, lalu kirim dengan `sendVoice`.
+4. Jika TTS gagal, kirim teks saja. Pesan tidak boleh hilang hanya karena suara gagal.
+
+Selama Meri menyiapkan suara, tampilkan `sendChatAction: record_voice` (*"Meri sedang merekam..."*), supaya terasa seperti teman yang sedang membalas voice note.
+
+#### E-7. Struk Gambar: Lebih Lengkap dan Lebih Pintar
+
+Bot **sudah bisa** membaca foto struk (OCR Gemini). Yang perlu ditingkatkan:
+
+1. **Caption foto dibaca.** Saat ini caption diabaikan (`Main.gs` hanya membaca `update.message.photo`). Jika user mengirim foto dengan caption *"pake BRI, makan bareng kantor"*, caption ikut dikirim ke Gemini sebagai petunjuk dompet dan detail. Kalau dompet sudah jelas, langkah pilih dompet dilewati.
+2. **Gambar yang dikirim sebagai file juga diterima.** Foto yang dikirim sebagai *file* (kualitas asli, lebih jelas untuk OCR) masuk sebagai `update.message.document`, bukan `photo`, sehingga sekarang tidak terbaca. Terima `document` dengan `mime_type` `image/*`.
+3. **Struk digital & PDF.** Screenshot m-banking, bukti transfer, e-receipt Shopee/Tokopedia/Grab, dan invoice PDF juga dibaca. Gemini bisa membaca PDF langsung (`application/pdf`).
+4. **Langsung pilih dompet dalam satu langkah.** Sekarang ada dua langkah (pilih jenis, lalu pilih dompet). Jenis bisa ditebak AI (struk belanja = Keluar, bukti transfer masuk = Masuk), jadi user cukup menekan satu tombol dompet. Dompet yang ditebak dari metode bayar ditaruh paling depan dengan tanda ⭐.
+5. **Rincian item (opsional).** AI juga mengeluarkan daftar item. Pesan konfirmasi bisa menawarkan `[📋 Pecah per item]`, misalnya struk supermarket yang berisi belanja dapur dan jajan dipisah per kategori.
+6. **Tanggal dari struk.** Pakai tanggal yang tercetak di struk, bukan tanggal hari ini. Ini berguna saat user mengirim struk kemarin.
+7. **Foto buram atau bukan struk.** Meri tidak menampilkan error teknis. Dia bilang: "Fotonya agak buram nih, bisa difoto ulang lebih dekat? 📸"
+8. **Komentar Meri setelah simpan.** Setelah batch 7, struk juga memicu budget dan pembanding (E-2 sampai E-4), sama seperti input teks.
+
+Contoh konfirmasi baru:
+
+```
+🧾 Indomaret • 30/11/2026
+Total Rp 114.800 (7 item) • Belanja
+Kelihatannya bayar pakai QRIS BCA ya?
+
+[⭐ BCA] [Cash] [Gopay]
+[📋 Pecah per item] [❌ Batal]
+```
+
+---
+
+## 6. Kemungkinan Fitur Tambahan
+
+Belum masuk batch. Bisa dijadikan batch 11 dan seterusnya, dengan format yang sama.
+
+- **Pengingat harian.** Trigger jam 21.00: "Hari ini belum catat apa-apa nih, beneran nggak jajan? 👀"
+- **Rekap otomatis.** Trigger tiap Senin pagi dan tanggal 1: evaluasi minggu lalu atau bulan lalu dikirim tanpa diminta.
+- **Transfer antar dompet.** `transfer 500rb bca ke gopay` dicatat sebagai keluar dan masuk sekaligus, tanpa dihitung sebagai pengeluaran.
+- **Transaksi rutin.** Tagihan bulanan (kos, listrik, langganan) dicatat otomatis dan diingatkan H-1.
+- **Target tabungan.** "Nabung HP 3 juta sampai Maret" dengan progress dan saran nominal per minggu.
+- **Hutang/piutang.** "Andi pinjam 100rb" lalu diingatkan sampai lunas.
+- **Split bill.** Foto struk makan bareng, lalu dibagi per orang.
+- **Grafik.** Gambar pie chart pengeluaran per kategori dikirim ke chat (perhatikan privasi jika memakai layanan grafik eksternal).
+- **Streak mencatat.** "Sudah 14 hari berturut-turut rajin mencatat 🔥" untuk menjaga kebiasaan.
+- **Ekspor per periode.** `/ekspor bulanini` atau dalam format PDF.

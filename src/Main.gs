@@ -2,7 +2,19 @@
 // ENTRY POINT & ROUTER WEBHOOK (Main.gs)
 // ==========================================
 
+// Kunci agar dua pesan yang masuk bersamaan tidak menulis ke baris yang sama.
+// shortcut: seluruh request diproses bergiliran (termasuk panggilan Gemini); ganti ke kunci per-penulisan jika user banyak dan bot terasa lambat.
 function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    prosesUpdate_(e);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function prosesUpdate_(e) {
   var chatId, telegramUsername, namaTelegram;
   try {
     var update = JSON.parse(e.postData.contents);
@@ -16,6 +28,9 @@ function doPost(e) {
       var fromCb = update.callback_query.from || {};
       telegramUsername = fromCb.username || "";
       namaTelegram = [fromCb.first_name, fromCb.last_name].filter(Boolean).join(" ") || ("User " + chatId);
+
+      // Hentikan ikon loading di tombol.
+      postTelegram_("answerCallbackQuery", { callback_query_id: update.callback_query.id });
 
       ensureSheets_();
       var userCb = resolveUser_(chatId, telegramUsername, namaTelegram);
@@ -53,12 +68,7 @@ function doPost(e) {
         return;
       } // Tombol Buka Panel Pengguna
       if (callbackData === "btn_users_list") {
-        var panelRes = handleListUsers_(userCb);
-        if (typeof panelRes === "object" && panelRes.keyboard) {
-          sendMessageWithKeyboard(chatId, panelRes.pesan, panelRes.keyboard);
-        } else {
-          sendMessage(chatId, panelRes);
-        }
+        kirimPanelUsers_(chatId, userCb);
         return;
       }
 
@@ -92,8 +102,8 @@ function doPost(e) {
         var tRole = String(targetRowData[3] || "user");
 
         var textPilihan = "⚙️ <b>KELOLA PENGGUNA:</b>\n\n" +
-          "• <b>Nama:</b> " + tDName + "\n" +
-          "• <b>Username:</b> " + (tUname ? "@" + tUname : "-") + "\n" +
+          "• <b>Nama:</b> " + esc_(tDName) + "\n" +
+          "• <b>Username:</b> " + (tUname ? "@" + esc_(tUname) : "-") + "\n" +
           "• <b>Chat ID:</b> <code>" + targetChatId + "</code>\n" +
           "• <b>Role Saat Ini:</b> <b>" + tRole + "</b>\n\n" +
           "Pilih tindakan:";
@@ -132,7 +142,7 @@ function doPost(e) {
         var tCId = sParts[1];
         var roleBaru = sParts[2];
 
-        if (userCb.Role === "admin" && (roleBaru === "admin" || roleBaru === "superadmin")) {
+        if (userCb.Role === "admin" && roleBaru !== "user") {
           sendMessage(chatId, "❌ Admin biasa tidak bisa mengangkat admin lain.");
           return;
         }
@@ -143,6 +153,10 @@ function doPost(e) {
 
         for (var r = 1; r < valU.length; r++) {
           if (String(valU[r][1]).trim() === tCId) {
+            if (!bolehKelola_(userCb, { Role: valU[r][3] })) {
+              sendMessage(chatId, "❌ Admin hanya bisa mengubah pengguna dengan role 'user'.");
+              return;
+            }
             sheetU.getRange(r + 1, 4).setValue(roleBaru);
             sendMessage(chatId, "✅ Role untuk ID <code>" + tCId + "</code> berhasil diubah menjadi <b>" + roleBaru + "</b>.");
             try {
@@ -219,28 +233,24 @@ function doPost(e) {
           return;
         }
 
-        var p = callbackData.split("_");
-        var targetCId = p[2];
-        var targetUser = p[3];
-        var targetName = p[4];
+        var targetCId = callbackData.split("_")[2];
 
         var roleKeyboard = [
           [
-            { text: "👤 User Biasa", callback_data: "appr_role_user_" + targetCId + "_" + targetUser + "_" + targetName }
+            { text: "👤 User Biasa", callback_data: "appr_role_user_" + targetCId }
           ]
         ];
 
         if (userCb.Role === "superadmin") {
           roleKeyboard.push([
-            { text: "🛡️ Admin", callback_data: "appr_role_admin_" + targetCId + "_" + targetUser + "_" + targetName },
-            { text: "👑 Superadmin", callback_data: "appr_role_superadmin_" + targetCId + "_" + targetUser + "_" + targetName }
+            { text: "🛡️ Admin", callback_data: "appr_role_admin_" + targetCId },
+            { text: "👑 Superadmin", callback_data: "appr_role_superadmin_" + targetCId }
           ]);
         }
 
         roleKeyboard.push([{ text: "🔙 Batalkan", callback_data: "cancel_appr" }]);
 
-        var decName = decodeURIComponent(targetName);
-        sendMessageWithKeyboard(chatId, "Pilih role untuk <b>" + decName + "</b> (ID: <code>" + targetCId + "</code>):", roleKeyboard);
+        sendMessageWithKeyboard(chatId, "Pilih role untuk <b>" + esc_(ambilPendaftar_(targetCId).nama) + "</b> (ID: <code>" + targetCId + "</code>):", roleKeyboard);
         return;
       }
 
@@ -254,10 +264,16 @@ function doPost(e) {
         var rParts = callbackData.split("_");
         var roleDipilih = rParts[2];
         var targetCId = rParts[3];
+        var pendaftar = ambilPendaftar_(targetCId);
         // SIMPAN TANPA @
-        var rawUname = decodeURIComponent(rParts[4] || "");
+        var rawUname = pendaftar.username;
         var targetUser = (rawUname && rawUname !== "-") ? rawUname.replace(/^@+/, "").trim() : "-";
-        var targetName = decodeURIComponent(rParts[5] || "User");
+        var targetName = pendaftar.nama;
+
+        if (userCb.Role === "admin" && roleDipilih !== "user") {
+          sendMessage(chatId, "❌ Admin biasa hanya bisa menyetujui sebagai 'user'.");
+          return;
+        }
 
         var ss = (typeof getSpreadsheet_ === "function") ? getSpreadsheet_() : SpreadsheetApp.getActiveSpreadsheet();
         var sheetUsers = ss.getSheetByName("Users");
@@ -267,6 +283,10 @@ function doPost(e) {
         // 1. Cek jika ID sudah ada untuk update
         for (var idx = 1; idx < dataU.length; idx++) {
           if (String(dataU[idx][1]).trim() === String(targetCId)) {
+            if (!bolehKelola_(userCb, { Role: dataU[idx][3] })) {
+              sendMessage(chatId, "❌ Admin hanya bisa mengubah pengguna dengan role 'user'.");
+              return;
+            }
             sheetUsers.getRange(idx + 1, 1).setValue(targetUser);
             sheetUsers.getRange(idx + 1, 3).setValue(targetName);
             sheetUsers.getRange(idx + 1, 4).setValue(roleDipilih);
@@ -297,8 +317,9 @@ function doPost(e) {
           }
         }
 
+        PropertiesService.getScriptProperties().deleteProperty("daftar_" + targetCId);
         sendMessage(chatId, "✅ <b>Pendaftaran Berhasil!</b>\n" +
-          "• Nama: <b>" + targetName + "</b>\n" +
+          "• Nama: <b>" + esc_(targetName) + "</b>\n" +
           "• Role: <b>" + roleDipilih + "</b>\n" +
           "• Chat ID: <code>" + targetCId + "</code>");
 
@@ -310,7 +331,12 @@ function doPost(e) {
 
       // Tombol Tolak Pendaftaran
       if (callbackData.indexOf("reject_reg_") === 0) {
+        if (userCb.Role !== "admin" && userCb.Role !== "superadmin") {
+          sendMessage(chatId, "❌ Akses ditolak.");
+          return;
+        }
         var rejectId = callbackData.split("_")[2];
+        PropertiesService.getScriptProperties().deleteProperty("daftar_" + rejectId);
         sendMessage(chatId, "❌ Pendaftaran akun ID <code>" + rejectId + "</code> telah ditolak.");
         try {
           sendMessage(rejectId, "Mohon maaf, permohonan pendaftaran akunmu belum disetujui oleh admin.");
@@ -328,62 +354,65 @@ function doPost(e) {
       if (callbackData.indexOf("confirm_struk_") === 0) {
         var partsCb = callbackData.split("_");
         var jenis = partsCb[2];
-        var uang = partsCb[3];
-        var kat = partsCb[4] || "Umum";
-        var det = partsCb[5] || "-";
+        var sid = partsCb[3];
+        var struk = ambilSementara_("struk_" + sid);
+        if (!struk) {
+          sendMessage(chatId, "⚠️ Data struk ini sudah kedaluwarsa. Kirim ulang fotonya ya.");
+          return;
+        }
 
-        var daftarDompet = getDaftarDompetUser_(chatId);
-        var keyboardDompet = [];
-        var rowTemp = [];
-
-        daftarDompet.forEach(function (dmp, idx) {
-          rowTemp.push({
-            text: "💳 " + dmp,
-            callback_data: "save_struk_" + jenis + "_" + encodeURIComponent(dmp) + "_" + uang + "_" + kat + "_" + det
-          });
-          if (rowTemp.length === 2 || idx === daftarDompet.length - 1) {
-            keyboardDompet.push(rowTemp);
-            rowTemp = [];
-          }
-        });
-
-        keyboardDompet.push([{ text: "❌ Batalkan", callback_data: "cancel_struk" }]);
+        // Simpan daftar dompet yang ditampilkan, karena tombol hanya membawa nomor urutnya.
+        struk.dompet = getDaftarDompetUser_(chatId);
+        simpanSementara_("struk_" + sid, struk);
 
         var pesanDompet = "💼 <b>PILIH DOMPET / REKENING:</b>\n\n" +
           "• <b>Jenis:</b> " + jenis + "\n" +
-          "• <b>Nominal:</b> Rp " + Number(uang).toLocaleString('id-ID') + "\n" +
-          "• <b>Detail:</b> " + decodeURIComponent(det) + "\n\n" +
+          "• <b>Nominal:</b> Rp " + Number(struk.nominal).toLocaleString('id-ID') + "\n" +
+          "• <b>Detail:</b> " + esc_(struk.detail) + "\n\n" +
           "Pilih dompet yang digunakan untuk transaksi ini:";
 
-        sendMessageWithKeyboard(chatId, pesanDompet, keyboardDompet);
+        sendMessageWithKeyboard(chatId, pesanDompet, tombolDompetStruk_(sid, jenis, struk.dompet));
         return;
       }
 
       // Langkah 2: User memilih Dompet -> Simpan transaksi
       if (callbackData.indexOf("save_struk_") === 0) {
         var pSave = callbackData.split("_");
-        var jenisFinal = pSave[2];
-        var dompetFinal = decodeURIComponent(pSave[3]);
-        var uangFinal = pSave[4];
-        var katFinal = decodeURIComponent(pSave[5] || "Umum");
-        var detFinal = decodeURIComponent(pSave[6] || "-");
+        var sidSave = pSave[2];
+        var jenisFinal = pSave[3];
+        var strukSave = ambilSementara_("struk_" + sidSave);
+        var dompetFinal = strukSave && strukSave.dompet ? strukSave.dompet[Number(pSave[4])] : null;
+        if (!dompetFinal) {
+          sendMessage(chatId, "⚠️ Data struk ini sudah kedaluwarsa atau sudah tersimpan. Kirim ulang fotonya kalau belum tercatat.");
+          return;
+        }
+        // Hapus dari cache supaya tombol yang ditekan dua kali tidak mencatat dua kali.
+        CacheService.getScriptCache().remove("struk_" + sidSave);
+        var uangFinal = strukSave.nominal;
+        var katFinal = strukSave.kategori;
+        var detFinal = strukSave.detail;
         var tglSlash = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy");
         var resStruk = simpanBaris_(tglSlash, jenisFinal, dompetFinal, uangFinal, katFinal, detFinal, chatId, telegramUsername, userCb.Nama);
 
         var pesanStrukSukses = "✅ <b>Transaksi dari Struk Berhasil Dicatat!</b>\n\n" +
           "• <b>Jenis:</b> " + jenisFinal + "\n" +
           "• <b>Nominal:</b> Rp " + Number(uangFinal).toLocaleString('id-ID') + "\n" +
-          "• <b>Dompet:</b> " + dompetFinal + "\n" +
-          "• <b>Kategori:</b> " + katFinal + "\n" +
-          "• <b>Detail:</b> " + detFinal + "\n\n" +
+          "• <b>Dompet:</b> " + esc_(dompetFinal) + "\n" +
+          "• <b>Kategori:</b> " + esc_(katFinal) + "\n" +
+          "• <b>Detail:</b> " + esc_(detFinal) + "\n\n" +
           "🏷️ <b>Token:</b> <code>" + resStruk.token + "</code>\n\n" +
-          "<i>💡 Mau edit? Ketik:</i>\n<code>/edit " + resStruk.token + " " + jenisFinal + " " + uangFinal + " " + dompetFinal + " " + katFinal + " " + detFinal + "</code>";
+          "<i>💡 Mau edit? Ketik:</i>\n<code>" + esc_("/edit " + resStruk.token + " " + jenisFinal + " " + uangFinal + " " + dompetFinal + " " + katFinal + " " + detFinal) + "</code>";
 
         var kbHapusStruk = [
           [{ text: "🗑️ Hapus Transaksi Ini", callback_data: "deltx_" + resStruk.token }]
         ];
 
         sendMessageWithKeyboard(chatId, pesanStrukSukses, kbHapusStruk);
+        return;
+      }
+
+      if (callbackData === "cancel_struk") {
+        sendMessage(chatId, "👌 Oke, struknya nggak jadi dicatat.");
         return;
       }
 
@@ -453,23 +482,24 @@ function doPost(e) {
       var dataStruk = parseStrukWithGemini_(imageBlob);
 
       if (!dataStruk || dataStruk.error) {
-        sendMessage(chatId, "❌ <b>Gagal membaca struk:</b>\n<code>" + (dataStruk ? dataStruk.error : "Unknown error") + "</code>");
+        sendMessage(chatId, "❌ <b>Gagal membaca struk:</b>\n<code>" + esc_(dataStruk ? dataStruk.error : "Unknown error") + "</code>");
         return;
       }
 
       var konfirmasiMsg = "📸 <b>STRUK TERDETEKSI!</b>\n\n" +
         "• <b>Nominal:</b> Rp " + Number(dataStruk.nominal).toLocaleString('id-ID') + "\n" +
-        "• <b>Kategori:</b> " + dataStruk.kategori + "\n" +
-        "• <b>Detail:</b> " + dataStruk.detail + "\n\n" +
+        "• <b>Kategori:</b> " + esc_(dataStruk.kategori) + "\n" +
+        "• <b>Detail:</b> " + esc_(dataStruk.detail) + "\n\n" +
         "Pilih jenis transaksi untuk menyimpan:";
 
-      var cleanKat = encodeURIComponent(dataStruk.kategori.substring(0, 10));
-      var cleanDet = encodeURIComponent(dataStruk.detail.substring(0, 15));
+      // Data struk disimpan di cache; tombol hanya membawa ID pendek (batas callback_data 64 byte).
+      var sid = generateTokenTransaksi_();
+      simpanSementara_("struk_" + sid, { nominal: dataStruk.nominal, kategori: dataStruk.kategori, detail: dataStruk.detail });
 
       var keyboardConfirm = [
         [
-          { text: "📤 Catat sbg Keluar", callback_data: "confirm_struk_Keluar_" + dataStruk.nominal + "_" + cleanKat + "_" + cleanDet },
-          { text: "📥 Catat sbg Masuk", callback_data: "confirm_struk_Masuk_" + dataStruk.nominal + "_" + cleanKat + "_" + cleanDet }
+          { text: "📤 Catat sbg Keluar", callback_data: "confirm_struk_Keluar_" + sid },
+          { text: "📥 Catat sbg Masuk", callback_data: "confirm_struk_Masuk_" + sid }
         ],
         [
           { text: "❌ Batalkan", callback_data: "cancel_struk" }
@@ -583,7 +613,7 @@ function doPost(e) {
     if (cmd === "/edit") { sendMessage(chatId, handleEditTransaksi_(msgText, user)); return; }
     if (cmd === "/tambahuser") { sendMessage(chatId, handleTambahUser_(msgText, user)); return; }
     if (cmd === "/hapususer") { sendMessage(chatId, handleHapusUser_(msgText, user)); return; }
-    if (cmd === "/users") { sendMessage(chatId, handleListUsers_(user)); return; }
+    if (cmd === "/users") { kirimPanelUsers_(chatId, user); return; }
 
     // Cek apakah pesan bermaksud mencatat transaksi terstruktur
     var kemungkinanCatatan = (cmd === "masuk" || cmd === "keluar" || msgText.indexOf(":") !== -1);
@@ -601,11 +631,11 @@ function doPost(e) {
       var pesanSukses = "🎉 <b>Catatan Berhasil Disimpan!</b>\n\n" +
         "• <b>Jenis:</b> " + data.Jenis + "\n" +
         "• <b>Nominal:</b> Rp " + Number(data.Uang).toLocaleString('id-ID') + "\n" +
-        "• <b>Dompet:</b> " + normalizeDompet_(data.Dompet) + "\n" +
-        "• <b>Kategori:</b> " + (data.Kategori || "-") + "\n" +
-        "• <b>Detail:</b> " + (data.Detail || "-") + "\n\n" +
+        "• <b>Dompet:</b> " + esc_(normalizeDompet_(data.Dompet)) + "\n" +
+        "• <b>Kategori:</b> " + esc_(data.Kategori || "-") + "\n" +
+        "• <b>Detail:</b> " + esc_(data.Detail || "-") + "\n\n" +
         "🏷️ <b>Token:</b> <code>" + resTx.token + "</code>\n\n" +
-        "<i>💡 Mau edit? Ketik:</i>\n<code>/edit " + resTx.token + " " + data.Jenis + " " + data.Uang + " " + data.Dompet + " " + (data.Kategori || "Umum") + " " + (data.Detail || "-") + "</code>";
+        "<i>💡 Mau edit? Ketik:</i>\n<code>" + esc_("/edit " + resTx.token + " " + data.Jenis + " " + data.Uang + " " + data.Dompet + " " + (data.Kategori || "Umum") + " " + (data.Detail || "-")) + "</code>";
 
       var kbHapus = [
         [{ text: "🗑️ Hapus Transaksi Ini", callback_data: "deltx_" + resTx.token }]
@@ -631,11 +661,11 @@ function doPost(e) {
         var pesanAiSukses = "✨ <b>Transaksi Berhasil Dicatat oleh AI!</b>\n\n" +
           "• <b>Jenis:</b> " + aiResult.jenis + "\n" +
           "• <b>Nominal:</b> Rp " + Number(aiResult.nominal).toLocaleString('id-ID') + "\n" +
-          "• <b>Dompet:</b> " + normalizeDompet_(aiResult.dompet) + "\n" +
-          "• <b>Kategori:</b> " + (aiResult.kategori || "-") + "\n" +
-          "• <b>Detail:</b> " + (aiResult.detail || "-") + "\n\n" +
+          "• <b>Dompet:</b> " + esc_(normalizeDompet_(aiResult.dompet)) + "\n" +
+          "• <b>Kategori:</b> " + esc_(aiResult.kategori || "-") + "\n" +
+          "• <b>Detail:</b> " + esc_(aiResult.detail || "-") + "\n\n" +
           "🏷️ <b>Token:</b> <code>" + resAi.token + "</code>\n\n" +
-          "<i>💡 Mau edit? Ketik:</i>\n<code>/edit " + resAi.token + " " + aiResult.jenis + " " + aiResult.nominal + " " + normalizeDompet_(aiResult.dompet) + " " + (aiResult.kategori || "Umum") + " " + (aiResult.detail || "-") + "</code>";
+          "<i>💡 Mau edit? Ketik:</i>\n<code>" + esc_("/edit " + resAi.token + " " + aiResult.jenis + " " + aiResult.nominal + " " + normalizeDompet_(aiResult.dompet) + " " + (aiResult.kategori || "Umum") + " " + (aiResult.detail || "-")) + "</code>";
 
         var kbHapusAi = [
           [{ text: "🗑️ Hapus Transaksi Ini", callback_data: "deltx_" + resAi.token }]
@@ -644,40 +674,13 @@ function doPost(e) {
         sendMessageWithKeyboard(chatId, pesanAiSukses, kbHapusAi);
 
       } else {
-        sendMessage(chatId, aiResult.pesan);
+        sendMessage(chatId, esc_(aiResult.pesan));
       }
     }
 
   } catch (err) {
-    if (chatId) sendMessage(chatId, "❌ Terjadi error: " + err.message);
+    if (chatId) sendMessage(chatId, "❌ Terjadi error: " + esc_(err.message));
   }
-}
-
-// ==========================================
-// FUNGSI NOTIFIKASI PENDAFTARAN KE ADMIN
-// ==========================================
-function notifikasiPendaftaranToAdmin_(chatId, telegramUsername, namaTelegram) {
-  var cleanUser = String(telegramUsername || "").replace("@", "").trim();
-  var uParam = cleanUser ? encodeURIComponent(cleanUser) : "-";
-  var nParam = encodeURIComponent(String(namaTelegram || "User").substring(0, 25));
-
-  var pesanPendaftaran = "📨 <b>PENDAFTARAN PENGGUNA BARU</b>\n\n" +
-    "• <b>Nama:</b> " + (namaTelegram || "-") + "\n" +
-    "• <b>Username:</b> " + (cleanUser ? "@" + cleanUser : "@-") + "\n" +
-    "• <b>Chat ID:</b> <code>" + chatId + "</code>\n\n" +
-    "Silakan pilih tindakan persetujuan di bawah:";
-
-  var keyboard = [
-    [
-      { text: "✅ Setujui Pendaftaran", callback_data: "appr_step1_" + chatId + "_" + uParam + "_" + nParam },
-      { text: "❌ Tolak", callback_data: "reject_reg_" + chatId }
-    ]
-  ];
-
-  var adminList = getSuperadminAndAdminChatIds_();
-  adminList.forEach(function (adminChatId) {
-    sendMessageWithKeyboard(adminChatId, pesanPendaftaran, keyboard);
-  });
 }
 
 // ==========================================
@@ -722,6 +725,7 @@ function handleTambahUser_(msgText, caller) {
     var rowChatId = String(data[i][1] || "").trim();
 
     if ((isNumericId && rowChatId === targetChatId) || (!isNumericId && rowUser && rowUser === targetUsername)) {
+      if (!bolehKelola_(caller, { Role: data[i][3] })) return "❌ Admin hanya bisa mengubah pengguna dengan role 'user'.";
       sheet.getRange(i + 1, 4).setValue(newRole);
       if (customName) sheet.getRange(i + 1, 3).setValue(customName);
       return "✅ Peran pengguna <b>" + (customName || targetInput) + "</b> berhasil diperbarui menjadi <b>" + newRole + "</b>.";
@@ -804,9 +808,10 @@ function parseInputTransaction_(text) {
 }
 
 function normalizeJenis_(str) {
-  var s = String(str || "").toLowerCase();
-  if (s.indexOf("masuk") !== -1 || s.indexOf("in") !== -1) return "Masuk";
-  if (s.indexOf("keluar") !== -1 || s.indexOf("out") !== -1) return "Keluar";
+  // Cocokkan kata utuh: substring "in" membuat "bensin"/"kemarin" tercatat Masuk.
+  var s = String(str || "").trim().toLowerCase();
+  if (s === "masuk" || s === "in" || s === "pemasukan") return "Masuk";
+  if (s === "keluar" || s === "out" || s === "pengeluaran") return "Keluar";
   return null;
 }
 

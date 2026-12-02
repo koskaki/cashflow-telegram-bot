@@ -2,6 +2,16 @@
 // SPREADSHEET READ / WRITE & USER STORE
 // ==========================================
 
+function getSpreadsheet_() {
+  return SpreadsheetApp.openByUrl(SS_URL);
+}
+
+// Admin hanya boleh mengelola user ber-role "user"; superadmin boleh semua.
+function bolehKelola_(pemanggil, target) {
+  if (pemanggil.Role === "superadmin") return true;
+  return pemanggil.Role === "admin" && String(target.Role || "user").trim().toLowerCase() === "user";
+}
+
 function getDashboardSheet_() {
   var ss = SpreadsheetApp.openByUrl(SS_URL);
   return ss.getSheetByName(SHEET_TRANSAKSI) || ss.getSheetByName("Dashboard");
@@ -14,7 +24,7 @@ function getUsersSheet_() {
 function ensureSheets_() {
   var ss = SpreadsheetApp.openByUrl(SS_URL);
   if (!ss.getSheetByName(SHEET_TRANSAKSI) && !ss.getSheetByName("Dashboard")) {
-    ss.insertSheet(SHEET_TRANSAKSI).appendRow(["ID", "Tanggal", "Jenis", "Dompet", "Uang", "Kategori", "Detail", "ChatID", "Username", "Nama"]);
+    ss.insertSheet(SHEET_TRANSAKSI).appendRow(["ID", "Token", "Tanggal", "Jenis", "Dompet", "Uang", "Kategori", "Detail", "ChatID", "Username", "Nama"]);
   }
   if (!ss.getSheetByName(SHEET_USERS)) {
     ss.insertSheet(SHEET_USERS).appendRow(["Username", "ChatID", "Nama", "Role", "TanggalDitambahkan"]);
@@ -92,11 +102,12 @@ function generateCustomId_(tanggalSlash, jenis, dompet) {
   var codeD = dompet.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().substring(0, 2) || "XX";
   var suffix = codeJ + codeD + dp[0] + dp[1] + dp[2].substring(2);
   var rows = getDashboardRows_();
-  var count = 1;
+  // Pakai nomor terbesar + 1, bukan jumlah baris: setelah ada yang dihapus, jumlah bisa menghasilkan ID kembar.
+  var max = 0;
   rows.forEach(function (r) {
-    if (r.id.indexOf(suffix) !== -1) count++;
+    if (r.id.indexOf(suffix) !== -1) max = Math.max(max, parseInt(r.id, 10) || 0);
   });
-  return count + suffix;
+  return (max + 1) + suffix;
 }
 
 // Generator Token 5 Karakter Acak (Huruf Besar & Angka)
@@ -203,98 +214,6 @@ function isBootstrapSuperAdmin_(chatId) {
   return BOOTSTRAP_SUPERADMIN_IDS.indexOf(String(chatId)) !== -1;
 }
 
-function handleHapusTransaksi_(msgText, user) {
-  var p = msgText.split(" ").filter(Boolean);
-  if (p.length < 2) return "⚠️ Format: <code>/hapus &lt;ID&gt;</code>";
-  var raw = getDashboardSheet_().getDataRange().getValues();
-  var startRow = HEADER_ROWS.Transaksi || 2;
-  for (var i = startRow; i < raw.length; i++) {
-    if (String(raw[i][0]).toUpperCase() === p[1].toUpperCase()) {
-      var owner = String(raw[i][7] || "");
-      if (owner !== String(user.ChatID) && user.Role !== "admin" && user.Role !== "superadmin") {
-        return "❌ Kamu hanya bisa menghapus transaksi milikmu sendiri.";
-      }
-      getDashboardSheet_().deleteRow(i + 1);
-      return "✅ Transaksi <code>" + p[1] + "</code> berhasil dihapus.";
-    }
-  }
-  return "⚠️ ID transaksi <code>" + p[1] + "</code> tidak ditemukan.";
-}
-
-function handleTambahUser_(msgText, caller) {
-  var callerRole = (caller.Role || "").toLowerCase();
-  if (callerRole !== "admin" && callerRole !== "superadmin") {
-    return "❌ Akses ditolak. Hanya Admin atau Superadmin yang dapat menambah pengguna.";
-  }
-
-  var parts = msgText.split(" ").filter(Boolean);
-  if (parts.length < 3) {
-    return "⚠️ Format salah.\n" +
-      "• Format: <code>/tambahuser [id/username] [role] [nama_lengkap]</code>\n" +
-      "• Contoh: <code>/tambahuser 1020532606 user Irfani Putri</code>";
-  }
-
-  var targetInput = parts[1].trim();
-  var newRole = parts[2].toLowerCase();
-  // Mengambil nama lengkap jika disertakan di belakang perintah
-  var customName = parts.slice(3).join(" ").trim();
-
-  if (newRole !== "user" && newRole !== "admin" && newRole !== "superadmin") {
-    return "⚠️ Role harus 'user', 'admin', atau 'superadmin'.";
-  }
-
-  if (callerRole === "admin" && (newRole === "admin" || newRole === "superadmin")) {
-    return "❌ Admin biasa hanya dapat menambahkan role 'user'.";
-  }
-
-  var ss;
-  if (typeof getSpreadsheet_ === "function") {
-    ss = getSpreadsheet_();
-  } else {
-    var props = PropertiesService.getScriptProperties();
-    var sheetUrl = props.getProperty("SPREADSHEET_URL");
-    ss = sheetUrl ? SpreadsheetApp.openByUrl(sheetUrl) : SpreadsheetApp.getActiveSpreadsheet();
-  }
-
-  var sheet = ss.getSheetByName("Users");
-  if (!sheet) return "❌ Sheet 'Users' tidak ditemukan di Spreadsheet.";
-
-  var data = sheet.getDataRange().getValues();
-  var isNumericId = /^\d+$/.test(targetInput);
-  var targetUsername = isNumericId ? "" : (typeof normalizeUsername_ === "function" ? normalizeUsername_(targetInput) : targetInput.replace("@", "").trim().toLowerCase());
-  var targetChatId = isNumericId ? targetInput : "";
-
-  // 1. Jika sudah ada di sheet Users, perbarui Role dan Nama
-  for (var i = 1; i < data.length; i++) {
-    var rowUser = (typeof normalizeUsername_ === "function" ? normalizeUsername_(data[i][0]) : String(data[i][0] || "").replace("@", "").trim().toLowerCase());
-    var rowChatId = String(data[i][1] || "").trim();
-
-    if ((isNumericId && rowChatId === targetChatId) || (!isNumericId && rowUser && rowUser === targetUsername)) {
-      sheet.getRange(i + 1, 4).setValue(newRole);
-      if (customName) {
-        sheet.getRange(i + 1, 3).setValue(customName);
-      }
-      return "✅ Data pengguna <b>" + (customName || targetInput) + "</b> berhasil diperbarui menjadi <b>" + newRole + "</b>.";
-    }
-  }
-
-  // 2. Jika pendaftar baru, simpan nama Telegram yang sebenarnya
-  var nowStr = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss");
-  var userCol = targetUsername ? "@" + targetUsername : "-";
-  var chatIdCol = targetChatId ? "'" + targetChatId : "";
-  var dispNameCol = customName || (isNumericId ? ("User " + targetChatId) : targetUsername);
-
-  sheet.appendRow([userCol, chatIdCol, dispNameCol, newRole, nowStr]);
-
-  if (targetChatId) {
-    try {
-      sendMessage(targetChatId, "🎉 <b>Yeay!</b> Akunmu telah disetujui sebagai <b>" + newRole + "</b>. Silakan ketik /menu untuk mulai.");
-    } catch (e) { }
-  }
-
-  return "✅ Pengguna <b>" + dispNameCol + "</b> berhasil didaftarkan sebagai <b>" + newRole + "</b>.";
-}
-
 function handleHapusUser_(msgText, caller) {
   if (caller.Role !== "admin" && caller.Role !== "superadmin") return "❌ Khusus admin/superadmin.";
   var p = msgText.split(" ").filter(Boolean);
@@ -304,6 +223,7 @@ function handleHapusUser_(msgText, caller) {
   var uTarget = normalizeUsername_(p[1]);
   for (var i = HEADER_ROWS.Users; i < rows.length; i++) {
     if (normalizeUsername_(rows[i][0]) === uTarget) {
+      if (!bolehKelola_(caller, { Role: rows[i][3] })) return "❌ Admin hanya bisa menghapus pengguna dengan role 'user'.";
       sheet.deleteRow(i + 1);
       return "✅ @" + uTarget + " telah dihapus.";
     }
@@ -459,7 +379,7 @@ function getRekapPeriodeEvaluasi_(chatId, periode) {
     label: labelPeriode,
     pemasukan: totalMasuk,
     pengeluaran: totalKeluar,
-    selisih: totalKeluar - totalMasuk,
+    selisih: totalMasuk - totalKeluar,
     topKategori: katSorted.slice(0, 3)
   };
 }

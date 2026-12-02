@@ -202,8 +202,8 @@ function formatOutputLaporan_(judulPeriode, caller, rows, isDetail, isGlobal) {
       var kodeTx = r.token || r.id;
 
       listDetail.push(
-        dot + " <b>" + judulItem + "</b>: " + nomStr + "\n" +
-        "   └ 🏷️ <code>" + kodeTx + "</code> • <i>" + tglShort + " • " + dNama + " • " + (r.kategori || "Umum") + tagUser + "</i>"
+        dot + " <b>" + esc_(judulItem) + "</b>: " + nomStr + "\n" +
+        "   └ 🏷️ <code>" + esc_(kodeTx) + "</code> • <i>" + tglShort + " • " + esc_(dNama + " • " + (r.kategori || "Umum") + tagUser) + "</i>"
       );
     }
   });
@@ -231,7 +231,7 @@ function formatOutputLaporan_(judulPeriode, caller, rows, isDetail, isGlobal) {
 
   // Header Laporan
   var namaDisplay = (caller.Nama && caller.Nama.trim() !== ".") ? caller.Nama : (caller.Username ? "@" + caller.Username : "User");
-  var scope = isGlobal ? "🌐 Pengguna: <b>Seluruh Pengguna</b>" : "👤 Akun: <b>" + namaDisplay + "</b>";
+  var scope = isGlobal ? "🌐 Pengguna: <b>Seluruh Pengguna</b>" : "👤 Akun: <b>" + esc_(namaDisplay) + "</b>";
   var header = (isDetail ? "📝 <b>DETAIL " : "📊 <b>RINGKASAN ") + judulPeriode + "</b>\n" + scope + "\n" + garis + "\n";
 
   // Body Laporan
@@ -395,16 +395,17 @@ function handleLaporanKhusus_(msgText, caller, isDetail) {
       if (judulItem.length > 20) judulItem = judulItem.substring(0, 18) + "..";
 
       var nomStr = "Rp " + Number(r.nominal).toLocaleString('id-ID');
-      listDetail.push(dot + " <b>" + judulItem + "</b>: " + nomStr + "\n" +
-                      "   <i>" + tglShort + " • " + dNama + " • " + (r.kategori || "Umum") + "</i>");
+      listDetail.push(dot + " <b>" + esc_(judulItem) + "</b>: " + nomStr + "\n" +
+                      "   <i>" + tglShort + " • " + esc_(dNama + " • " + (r.kategori || "Umum")) + "</i>");
     }
   });
 
   var targetNameDisplay = targetUser.Nama ? targetUser.Nama + " (@" + targetUsername + ")" : "@" + targetUsername;
-  var header = (isDetail ? "🔍 <b>DETAIL KHUSUS: " : "📊 <b>RINGKASAN KHUSUS: ") + targetNameDisplay + "</b>\n" +
+  var header = (isDetail ? "🔍 <b>DETAIL KHUSUS: " : "📊 <b>RINGKASAN KHUSUS: ") + esc_(targetNameDisplay) + "</b>\n" +
                "🛡️ Role: <b>" + targetRole + "</b> | Periode: " + judulPeriode + "\n" +
                "--------------------------------\n";
 
+  var garis = "──────────────────────────────";
   var body = "";
   if (isDetail) {
     body = listDetail.join("\n\n") + "\n" + garis + "\n" +
@@ -412,7 +413,6 @@ function handleLaporanKhusus_(msgText, caller, isDetail) {
            "• <code>/hapus &lt;Token&gt;</code> untuk menghapus\n" +
            "• <code>/edit &lt;Token&gt; ...</code> untuk mengubah\n" + garis + "\n";
   } else {
-    var garis = "──────────────────────────────";
     body = "<pre>";
     body += padRight_("DOMPET", 7) + padLeft_("IN / OUT", 11) + padLeft_("SISA", 12) + "\n";
     body += garis + "\n";
