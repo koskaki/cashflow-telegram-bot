@@ -99,14 +99,16 @@ function kalimatLaporan_(masuk, keluar) {
 function hitungStreak_(rows, now) {
   var ada = {};
   rows.forEach(function (r) { ada[r.tanggalRaw] = true; });
-  var fmt = function (t) { return pad2_(t.getDate()) + "/" + pad2_(t.getMonth() + 1) + "/" + t.getFullYear(); };
-  var tgl = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // Tanggal dihitung dalam GMT+7 (sama dengan tanggalRaw), bukan zona waktu script.
+  var fmt = function (t) { return Utilities.formatDate(t, "GMT+7", "dd/MM/yyyy"); };
+  var sehari = 86400000; // WIB tidak punya daylight saving, jadi 24 jam selalu pas
+  var tgl = now;
   var hariIniAda = !!ada[fmt(tgl)];
-  if (!hariIniAda) tgl.setDate(tgl.getDate() - 1);
+  if (!hariIniAda) tgl = new Date(tgl.getTime() - sehari);
   var hari = 0;
   while (ada[fmt(tgl)]) {
     hari++;
-    tgl.setDate(tgl.getDate() - 1);
+    tgl = new Date(tgl.getTime() - sehari);
   }
   return { hari: hari, hariIniAda: hariIniAda };
 }
@@ -138,6 +140,8 @@ function teksPengingatMalam_(user, rows, now) {
 
 // Dijalankan pemicu malam (±21.00): ingatkan user aktif yang belum mencatat hari ini.
 function tugasMalam() {
+  // Jalan manual dari editor atau pemicu salah jam tidak boleh mengirim "sebelum tidur" di siang hari.
+  if (parseInt(Utilities.formatDate(new Date(), "GMT+7", "H"), 10) < 19) return;
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -194,7 +198,8 @@ function ambilRiwayat_(chatId) {
 
 // Dari /gajian; jika belum diatur, tebak dari tanggal pemasukan terbesar bulan lalu. "" jika tidak diketahui.
 function tglGajian_(user) {
-  if (user && Number(user.TglGajian) >= 1) return Number(user.TglGajian);
+  if (!user || !user.ChatID) return ""; // tanpa ChatID, bacaRutin_ akan mengembalikan rutin SEMUA user
+  if (Number(user.TglGajian) >= 1) return Number(user.TglGajian);
   // Lalu dari transaksi rutin pemasukan bernama/berkategori gaji (/rutin gaji 5jt jago tgl 25 masuk).
   var gaji = bacaRutin_(user && user.ChatID).filter(function (r) { return r.jenis === "Masuk" && /gaji/i.test(r.nama + " " + r.kategori); })[0];
   if (gaji) return gaji.tanggal;

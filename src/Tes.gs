@@ -635,3 +635,14 @@ function tesBatch14() {
   cek_("kategori pinjam-meminjam netral & bukan nama 'Hutang'", KATEGORI_PINJAMAN === "Pinjam-Meminjam");
   selesai_();
 }
+
+// Perbaikan review: rumus dari user dinetralkan, tanggal gajian tanpa user aman, rutin tanpa "tgl" ditolak.
+function tesPerbaikanReview() {
+  cek_("rumus =IMAGE diberi awalan '", aman_("=IMAGE(\"http://x\")") === "'=IMAGE(\"http://x\")");
+  cek_("+ dan @ juga diberi awalan", aman_("+62") === "'+62" && aman_("@x") === "'@x");
+  cek_("teks biasa & '-' tidak diubah", aman_("bensin") === "bensin" && aman_("-") === "-");
+  cek_("tglGajian_ tanpa user = kosong", tglGajian_(null) === "" && tglGajian_({}) === "");
+  cek_("rutin tanpa 'tgl' ditolak", parseRutin_("kos 1jt bca".split(" ")) === null && parseRutin_("1 500rb bca".split(" ")) === null);
+  cek_("perintah prototype bukan perintah", !Object.prototype.hasOwnProperty.call(RUTE_LAPORAN, "constructor") && ("constructor" in Object.prototype));
+  selesai_();
+}

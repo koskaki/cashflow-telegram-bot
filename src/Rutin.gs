@@ -29,7 +29,7 @@ function bacaRutin_(chatId) {
 function simpanRutin_(chatId, x) {
   var sheet = getSpreadsheet_().getSheetByName(SHEET_RUTIN);
   var ada = cariRutin_(chatId, x.nama);
-  var isi = [x.nama, x.jenis, x.nominal, x.dompet, x.kategori, x.tanggal, x.mode];
+  var isi = [aman_(x.nama), x.jenis, x.nominal, aman_(x.dompet), aman_(x.kategori), x.tanggal, x.mode];
   if (ada) sheet.getRange(ada.row, 2, 1, isi.length).setValues([isi]);
   else sheet.appendRow(["'" + chatId].concat(isi, [""]));
 }
@@ -83,7 +83,8 @@ function parseRutin_(kata) {
   }
   var iTgl = -1;
   k.forEach(function (w, i) { if (iTgl === -1 && /^(tgl|tanggal)$/i.test(w)) iTgl = i; });
-  var tanggal = iTgl !== -1 ? Number(k[iTgl + 1]) : 0;
+  if (iTgl === -1) return null; // tanpa "tgl": jangan ambil kata pertama sebagai tanggal
+  var tanggal = Number(k[iTgl + 1]);
   if (!(tanggal >= 1 && tanggal <= 31) || !/^\d{1,2}$/.test(k[iTgl + 1])) return null;
   k.splice(iTgl, 2);
 

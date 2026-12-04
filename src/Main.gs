@@ -210,6 +210,7 @@ function prosesPesan_(ctx, message) {
   var lowerMsg = msgText.toLowerCase();
   var parts = lowerMsg.split(" ");
   var cmd = parts[0].split("@")[0];
+  if (cmd in Object.prototype) cmd = ""; // "constructor", "__proto__": jangan dibaca sebagai perintah
   var user = ctx.user;
 
   // Sapaan santai
@@ -605,7 +606,7 @@ function sinkronUsername_(ctx) {
 function aturNama_(ctx, msgText) {
   var nama = msgText.trim().split(/\s+/).slice(1).join(" ").substring(0, 40);
   if (!nama) return "Sekarang aku panggil kamu <b>" + esc_(ctx.user.Nama) + "</b>. Mau diganti? Contoh: <code>/nama Budi</code>";
-  getUsersSheet_().getRange(ctx.user.rowIndex, 3).setValue(nama);
+  getUsersSheet_().getRange(ctx.user.rowIndex, 3).setValue(aman_(nama));
   return "Oke, mulai sekarang aku panggil kamu <b>" + esc_(nama) + "</b> 😊";
 }
 
@@ -757,11 +758,11 @@ function tombolSetujuiPendaftar_(ctx, role, targetChatId) {
       return sendMessage(ctx.chatId, "❌ Admin hanya bisa mengubah pengguna dengan role 'user'.");
     }
     target.sheet.getRange(target.row, 1).setValue(uname);
-    target.sheet.getRange(target.row, 3).setValue(pendaftar.nama);
+    target.sheet.getRange(target.row, 3).setValue(aman_(pendaftar.nama));
     target.sheet.getRange(target.row, 4).setValue(role);
   } else {
     var tgl = Utilities.formatDate(new Date(), "GMT+7", "dd/MM/yyyy HH:mm:ss");
-    isiBarisUser_([uname, "'" + targetChatId, pendaftar.nama, role, tgl]);
+    isiBarisUser_([uname, "'" + targetChatId, aman_(pendaftar.nama), role, tgl]);
   }
 
   PropertiesService.getScriptProperties().deleteProperty("daftar_" + targetChatId);

@@ -378,10 +378,10 @@ function kirimFileExcelUser_(chatId, namaUser) {
         '"' + r.id + '"',
         '"' + r.tanggalRaw + '"',
         '"' + r.jenis + '"',
-        '"' + r.dompet + '"',
+        '"' + aman_(r.dompet) + '"',
         r.nominal,
-        '"' + (r.kategori || "-").replace(/"/g, '""') + '"',
-        '"' + (r.detail || "-").replace(/"/g, '""') + '"'
+        '"' + aman_(r.kategori || "-").replace(/"/g, '""') + '"',
+        '"' + aman_(r.detail || "-").replace(/"/g, '""') + '"'
       ].join(",");
       csvContent += baris + "\n";
     }

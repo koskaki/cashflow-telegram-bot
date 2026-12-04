@@ -66,8 +66,8 @@ function bacaBudget_(chatId) {
 function simpanBudget_(chatId, kategori, limit) {
   var sheet = getSpreadsheet_().getSheetByName(SHEET_BUDGET);
   var ada = bacaBudget_(chatId).filter(function (b) { return b.kategori.toLowerCase() === kategori.toLowerCase(); })[0];
-  if (ada) sheet.getRange(ada.row, 2, 1, 2).setValues([[kategori, limit]]);
-  else sheet.appendRow(["'" + chatId, kategori, limit, "bulanan"]);
+  if (ada) sheet.getRange(ada.row, 2, 1, 2).setValues([[aman_(kategori), limit]]);
+  else sheet.appendRow(["'" + chatId, aman_(kategori), limit, "bulanan"]);
 }
 
 // Hasil: true jika ada yang dihapus.
@@ -101,6 +101,12 @@ function normalizeDompet_(str) {
     return lower.toUpperCase();
   }
   return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
+
+// Teks dari user yang ditulis ke sheet: diberi "'" supaya tidak dibaca sebagai rumus (=IMAGE, =HYPERLINK, dst).
+function aman_(teks) {
+  var s = String(teks == null ? "" : teks);
+  return /^[=+\-@]/.test(s) && s !== "-" ? "'" + s : s;
 }
 
 // Data transaksi dibaca sekali per request. Setiap fungsi yang menulis ke sheet Transaksi wajib memanggil resetBaris_().
@@ -218,13 +224,13 @@ function simpanBaris_(tanggal, jenis, dompet, uang, kategori, detail, chatId, us
     tokenTx,
     tglStr,
     jenis,
-    dompet,
+    aman_(dompet),
     uangNum,
-    kategori || "Umum",
-    detail || "-",
+    aman_(kategori || "Umum"),
+    aman_(detail || "-"),
     String(chatId),
     userRef,
-    nama || "-"
+    aman_(nama || "-")
   ];
 
   // Cari baris kosong di tengah sebelum appendRow

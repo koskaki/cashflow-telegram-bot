@@ -65,8 +65,8 @@ function pinjamHutang_(ctx, h) {
   var id = generateTokenTransaksi_();
   var hariIni = hariIni_();
   // "'" supaya Sheets tidak mengubah tanggal teks menjadi format tanggal.
-  getSpreadsheet_().getSheetByName(SHEET_HUTANG).appendRow(["'" + ctx.chatId, id, h.jenis, h.pihak, h.nominal, h.nominal, dompet,
-    "'" + hariIni, h.jatuhTempo ? "'" + h.jatuhTempo : "", "aktif", h.catatan || ""]);
+  getSpreadsheet_().getSheetByName(SHEET_HUTANG).appendRow(["'" + ctx.chatId, id, h.jenis, aman_(h.pihak), h.nominal, h.nominal, aman_(dompet),
+    "'" + hariIni, h.jatuhTempo ? "'" + h.jatuhTempo : "", "aktif", aman_(h.catatan || "")]);
   // Token transaksi = ID hutang, supaya bisa dibatalkan bersama.
   simpanBaris_(hariIni, h.jenis === "piutang" ? "Keluar" : "Masuk", dompet, h.nominal, KATEGORI_PINJAMAN,
     (h.jenis === "piutang" ? "Dipinjam " : "Pinjam dari ") + h.pihak, ctx.chatId, ctx.username, ctx.user.Nama, id);

@@ -96,7 +96,7 @@ function tabelDompet_(perDompet, labelSisa) {
 }
 
 function routerRingkasanDanDetail_(msgText, caller, isDetail) {
-  var parts = msgText.split(" ").filter(Boolean);
+  var parts = msgText.toLowerCase().split(" ").filter(Boolean); // "/ringkasan Semua" juga dikenali
 
   var isGlobal = false;
   var filterIndex = parts.indexOf("semua");
