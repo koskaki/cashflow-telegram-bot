@@ -5,12 +5,47 @@
 // Kunci agar dua pesan yang masuk bersamaan tidak menulis ke baris yang sama.
 // shortcut: seluruh request diproses bergiliran (termasuk panggilan Gemini); ganti ke kunci per-penulisan jika user banyak dan bot terasa lambat.
 function doPost(e) {
+  // Telegram mengirim ulang update yang belum dibalas cepat: abaikan kiriman ulangnya.
+  if (sudahDiproses_(e)) return;
   var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
+  if (!lock.tryLock(1000)) {
+    // Pesan lain sedang diproses: kabari user sekarang, lalu tunggu gilirannya (pesan tidak dibuang).
+    var chatId = chatIdDariUpdate_(e);
+    if (chatId) sendMessage(chatId, "⏳ Sebentar ya, Meri lagi proses pesan sebelumnya. Pesanmu masih Meri proses, nyusul kok.");
+    try {
+      lock.waitLock(120000);
+    } catch (err) {
+      if (chatId) sendMessage(chatId, "Meri lagi sibuk banget. Coba kirim lagi sebentar lagi ya 🙏");
+      return;
+    }
+  }
   try {
     prosesUpdate_(e);
   } finally {
     lock.releaseLock();
+  }
+}
+
+// Tandai update_id di cache selama 10 menit. Return true jika update ini sudah pernah masuk.
+function sudahDiproses_(e) {
+  var id = null;
+  try { id = JSON.parse(e.postData.contents).update_id; } catch (err) { return false; }
+  if (id == null) return false;
+  var cache = CacheService.getScriptCache();
+  var kunci = "upd_" + id;
+  if (cache.get(kunci)) return true;
+  cache.put(kunci, "1", 600);
+  return false;
+}
+
+// Ambil chat id dari update Telegram tanpa melempar error (dipakai sebelum prosesUpdate_).
+function chatIdDariUpdate_(e) {
+  try {
+    var u = JSON.parse(e.postData.contents);
+    var m = u.callback_query ? u.callback_query.message : u.message;
+    return m && m.chat ? m.chat.id : null;
+  } catch (err) {
+    return null;
   }
 }
 

@@ -405,8 +405,12 @@ function tesBatch8() {
   cek_("harga > uang aman -> jangan", vonis_({ harga: 800000, uangAman: 500000 }) === "jangan");
   cek_("uang aman minus -> jangan", vonis_({ harga: 1000, uangAman: -200000 }) === "jangan");
   cek_("budget terkait lewat -> tunda", vonis_({ harga: 50000, uangAman: 3000000, budgetLewat: true }) === "tunda");
-  cek_("<= 20% uang aman -> gas", vonis_({ harga: 54000, uangAman: 1000000 }) === "gas");
-  cek_("> 20% uang aman -> tunda", vonis_({ harga: 500000, uangAman: 1000000 }) === "tunda");
+  cek_("<= 35% uang aman -> gas", vonis_({ harga: 350000, uangAman: 1000000 }) === "gas");
+  cek_("> 35% uang aman -> tunda", vonis_({ harga: 360000, uangAman: 1000000 }) === "tunda");
+  cek_("harga > uang aman -> jangan", vonis_({ harga: 1100000, uangAman: 1000000 }) === "jangan");
+  cek_("mesin cuci 2,2 juta, uang aman 8,19 juta -> gas", vonis_({ harga: 2200000, uangAman: 8193951 }) === "gas");
+  var fTunda = { harga: 2200000, uangAman: 3560721, saldo: 13882191, kebutuhan: 10321470, hariKeGajian: 30, tglGajian: 6, tagihanRutin: [] };
+  cek_("tunda menyebut kekurangan", alasanVonis_(fTunda, "tunda", { barang: "mesin cuci" }).indexOf("kurang Rp") !== -1);
   cek_("nabung mingguan dibulatkan ke atas", nabungMingguan_(800000) === 200000 && nabungMingguan_(54000) === 14000);
 
   var r = function (tgl, jenis, nominal, kategori, dompet) {
@@ -443,7 +447,9 @@ function tesBatch8() {
 function cekFaktaSaya() {
   var chatId = BOOTSTRAP_SUPERADMIN_IDS[0];
   var user = resolveUser_(chatId, "", "");
-  var f = faktaKeuangan_(milik_(getDashboardRows_(), user, false), bacaBudget_(chatId), "", new Date(), hariKeGajian_(user, new Date()));
+  if (!user) return Logger.log("Superadmin (SUPERADMIN_ID) tidak ada di sheet Users, jadi tidak ada data untuk dicek.");
+  // Sama dengan perhitungan di bot: termasuk tagihan rutin dan hutang yang jatuh tempo.
+  var f = faktaKeuangan_(milik_(getDashboardRows_(), user, false), bacaBudget_(chatId), "", new Date(), hariKeGajian_(user, new Date()), bacaRutin_(chatId), bacaHutang_(chatId));
   delete f.perDompet;
   Logger.log(JSON.stringify(f, null, 2));
 }

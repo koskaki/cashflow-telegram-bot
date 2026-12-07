@@ -76,7 +76,7 @@ function faktaKeuangan_(rows, budgets, kategori, now, gajian, rutin, hutang) {
 function vonis_(f) {
   if (f.harga > f.uangAman) return "jangan";
   if (f.budgetLewat) return "tunda";
-  if (f.harga <= 0.2 * f.uangAman) return "gas";
+  if (f.harga <= 0.35 * f.uangAman) return "gas";
   return "tunda";
 }
 
@@ -85,15 +85,22 @@ function alasanVonis_(f, v, k) {
   var barang = esc_(k.barang);
   var tagihan = f.tagihanRutin && f.tagihanRutin.length ? ", termasuk " + f.tagihanRutin.map(function (t) { return esc_(t.nama); }).join(", ") : "";
   var sampai = (f.tglGajian ? "sampai gajian tanggal " + f.tglGajian : "sampai akhir bulan") + " (" + f.hariKeGajian + " hari lagi" + tagihan + ")";
-  var dasar = "Saldo kamu sekarang Rp " + rp_(f.saldo) +
-    (f.kebutuhan ? ", kebutuhan " + sampai + " kira-kira Rp " + rp_(f.kebutuhan) + ", jadi uang amannya Rp " + rp_(f.uangAman) : "");
+  // Bahasa sehari-hari: uang sekarang, perkiraan pengeluaran sampai gajian, yang bebas dipakai, lalu sisanya setelah beli.
+  var dasar = "Uangmu sekarang Rp " + rp_(f.saldo) +
+    (f.kebutuhan ? ". Perkiraan pengeluaranmu " + sampai + " sekitar Rp " + rp_(f.kebutuhan) + ", jadi yang bebas dipakai Rp " + rp_(f.uangAman) : "");
   var saran = f.tglGajian ? "Tunggu gajian dulu ya." : "Coba sisihkan Rp " + rp_(nabungMingguan_(f.harga)) + " per minggu dulu ya.";
   var persen = f.uangAman > 0 ? Math.round(f.harga / f.uangAman * 100) : 0;
+  var sisa = rp_(f.uangAman - f.harga);
 
-  if (v === "jangan") return dasar + ". Kalau beli " + barang + " Rp " + rp_(f.harga) + ", kurang Rp " + rp_(f.harga - Math.max(f.uangAman, 0)) + ". " + saran;
-  if (v === "gas") return dasar + ". " + barang + " cuma " + persen + "% dari uang amanmu, aman kok.";
+  if (v === "jangan") return dasar + ". " + barang + " Rp " + rp_(f.harga) + " lebih besar dari yang bebas dipakai, kurang Rp " + rp_(f.harga - Math.max(f.uangAman, 0)) + ". " + saran;
+  if (v === "gas") return dasar + ". " + barang + " Rp " + rp_(f.harga) + " sekitar " + persen + "% dari yang bebas dipakai. Setelah beli, sisanya Rp " + sisa + ". Aman kok.";
   if (f.budgetLewat) return "Budget " + esc_(f.budget.kategori) + " bulan ini sudah lewat. Tunggu bulan depan ya.";
-  return dasar + ". " + barang + " makan " + persen + "% dari uang amanmu, lumayan besar. " + saran;
+  // Tunda = harga > 35% uang bebas. Angka kekurangan: uang bebas minimal yang membuat harga pas 35%.
+  var butuh = Math.ceil(f.harga / 0.35 / 1000) * 1000;
+  var kurang = rp_(butuh - f.uangAman);
+  return dasar + ". " + barang + " Rp " + rp_(f.harga) + " sekitar " + persen + "% dari yang bebas dipakai, belum aman buat sekarang. " +
+    "Untuk beli sekarang, yang bebas dipakai perlu sekitar Rp " + rp_(butuh) + " (kurang Rp " + kurang + "). " +
+    "Kalau ada pemasukan tambahan Rp " + kurang + " atau kamu bisa menghemat Rp " + kurang + " bulan ini, boleh beli. Kalau belum, coba lagi setelah gajian.";
 }
 
 // Tabungan per minggu supaya kebeli dalam ±1 bulan (dibulatkan ke ribuan ke atas).
